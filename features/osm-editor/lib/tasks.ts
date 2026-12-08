@@ -55,7 +55,7 @@ export function textToTags(text: string): Record<string, string> {
 const compareTasks = (a: EditTask, b: EditTask) => a.z - b.z || a.x - b.x || a.y - b.y || a.id - b.id;
 
 // Every task matching the filters, not just the ones in view.
-async function listAllTasks(p: { types: string[]; status: TaskStatus; assigned: string }): Promise<EditTask[]> {
+async function listAllTasks(p: { types: string[]; status: string; assigned: string }): Promise<EditTask[]> {
   const out: EditTask[] = [];
   for (;;) {
     const r = await listTasks({ ...p, limit: 5000, offset: out.length });
@@ -188,58 +188,62 @@ export function useEditTasks() {
   }, [byId]);
   const typeById = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
 
-  // Previous / Next: walk the whole filtered list. The list is fetched once per filter choice;
-  // `cursor` is the last task visited, so finishing a task does not lose your place.
-  const filterKey = `${typesKey}|${status}|${assigned}`;
-  const queue = useRef<{ key: string; items: EditTask[] } | null>(null);
-  const cursor = useRef<EditTask | null>(null);
-  const stepping = useRef(false);
-  const [position, setPosition] = useState<{ key: string; id: number; index: number; total: number } | null>(null);
+  // Every task for the chosen types and "assigned" filter, in all statuses: the list at the bottom of
+  // the panel, and what Previous / Next walk through.
+  const listKey = `${typesKey}|${assigned}`;
+  const [all, setAll] = useState<{ key: string; items: EditTask[] } | null>(null);
+  useEffect(() => {
+    if (!open || !typesKey) return;
+    let live = true;
+    listAllTasks({ types: typesKey.split(","), status: "", assigned: assigned === "all" ? "" : assigned })
+      .then((r) => live && setAll({ key: listKey, items: r.sort(compareTasks) }))
+      .catch((e) => live && setError(`Could not load the task list: ${e instanceof Error ? e.message : e}`));
+    return () => {
+      live = false;
+    };
+  }, [open, listKey, typesKey, assigned, reloadKey]);
+  // null while loading.
+  const list = useMemo(() => (!typesKey ? [] : all?.key === listKey ? all.items : null), [all, listKey, typesKey]);
 
-  /** Selects the next (1) or previous (-1) task and returns it so the map can go there; null if there is none. */
-  const step = useCallback(
-    async (dir: 1 | -1): Promise<EditTask | null> => {
-      if (stepping.current || enabledTypes.size === 0) return null;
-      stepping.current = true;
-      try {
-        setError(null);
-        if (queue.current?.key !== filterKey) {
-          const all = await listAllTasks({ types: [...enabledTypes], status, assigned: assigned === "all" ? "" : assigned });
-          queue.current = { key: filterKey, items: all.sort(compareTasks) };
-          cursor.current = null;
-        }
-        const list = queue.current.items;
-        if (list.length === 0) return null;
-        // A dot clicked on the map moves the cursor there.
-        const from = (selectedId != null ? byId.get(selectedId) : undefined) ?? cursor.current;
-        let i = dir === 1 ? 0 : list.length - 1;
-        if (from) {
-          if (dir === 1) i = Math.max(0, list.findIndex((x) => compareTasks(x, from) > 0)); // -1 wraps to the start
-          else {
-            const before = list.filter((x) => compareTasks(x, from) < 0).length;
-            i = (before || list.length) - 1;
-          }
-        }
-        const next = list[i];
-        cursor.current = next;
-        setPosition({ key: filterKey, id: next.id, index: i + 1, total: list.length });
-        if (byId.has(next.id)) {
-          pendingSelect.current = null;
-          setSelectedId(next.id);
-        } else {
-          setSelectedId(null);
-          pendingSelect.current = next.id; // selected once the map has loaded it
-        }
-        return next;
-      } catch (e) {
-        setError(`Could not load the task list: ${e instanceof Error ? e.message : e}`);
-        return null;
-      } finally {
-        stepping.current = false;
+  // The last task opened with Previous / Next or from the list, so finishing it does not lose your place.
+  const [visited, setVisited] = useState<{ key: string; task: EditTask } | null>(null);
+  const visit = useCallback(
+    (task: EditTask) => {
+      setStatus(task.status); // the map only draws the status being shown
+      setVisited({ key: `${listKey}|${task.status}`, task });
+      if (byId.has(task.id)) {
+        pendingSelect.current = null;
+        setSelectedId(task.id);
+      } else {
+        setSelectedId(null);
+        pendingSelect.current = task.id; // selected once the map has loaded it
       }
     },
-    [filterKey, enabledTypes, status, assigned, selectedId, byId],
+    [listKey, byId],
   );
+
+  const queue = useMemo(() => (list ?? []).filter((x) => x.status === status), [list, status]);
+  const filterKey = `${listKey}|${status}`;
+
+  /** Opens the next (1) or previous (-1) task and returns it so the map can go there; null if there is none. */
+  const step = useCallback(
+    (dir: 1 | -1): EditTask | null => {
+      if (queue.length === 0) return null;
+      // A dot clicked on the map moves your place there.
+      const from = (selectedId != null ? byId.get(selectedId) : undefined) ?? (visited?.key === filterKey ? visited.task : undefined);
+      let i = dir === 1 ? 0 : queue.length - 1;
+      if (from) {
+        if (dir === 1) i = Math.max(0, queue.findIndex((x) => compareTasks(x, from) > 0)); // -1 wraps to the start
+        else i = (queue.filter((x) => compareTasks(x, from) < 0).length || queue.length) - 1;
+      }
+      visit(queue[i]);
+      return queue[i];
+    },
+    [queue, selectedId, byId, visited, filterKey, visit],
+  );
+
+  const currentId = selectedId ?? visited?.task.id ?? null;
+  const queueIndex = queue.findIndex((x) => x.id === currentId);
 
   const toggleType = useCallback((id: string) => {
     setEnabledTypes((s) => {
@@ -257,8 +261,7 @@ export function useEditTasks() {
     async (id: number, patch: TaskPatch) => {
       try {
         const row = await patchTask(id, patch);
-        const q = queue.current;
-        if (q) q.items = row.status !== status ? q.items.filter((x) => x.id !== id) : q.items.map((x) => (x.id === id ? row : x));
+        setAll((a) => a && { ...a, items: a.items.map((x) => (x.id === id ? row : x)) });
         if (row.status !== status) dropRow(id);
         else replaceRow(row);
         if (patch.status) refreshStats();
@@ -285,15 +288,6 @@ export function useEditTasks() {
     () => summary.filter((s) => (assigned === "all" ? true : assigned === "me" ? s.workerId === myId : s.workerId == null)),
     [summary, assigned, myId],
   );
-  const counts = useMemo(() => {
-    const c = { pending: 0, done: 0, skipped: 0 };
-    for (const s of shown) {
-      c.pending += s.pending;
-      c.done += s.done;
-      c.skipped += s.skipped;
-    }
-    return c;
-  }, [shown]);
   const typeCounts = useMemo(() => {
     const m: Record<string, number> = {};
     for (const s of shown) m[s.type] = (m[s.type] ?? 0) + s.pending;
@@ -324,12 +318,14 @@ export function useEditTasks() {
     setSelectedId,
     selectWhenLoaded,
     step,
-    position: position && position.key === filterKey ? position : null,
+    visit,
+    list,
+    currentId,
+    position: queueIndex >= 0 ? { index: queueIndex + 1, total: queue.length } : null,
     setBounds,
     save,
     move,
     resetPosition,
-    counts,
     typeCounts,
   };
 }

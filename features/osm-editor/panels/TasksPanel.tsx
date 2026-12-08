@@ -5,9 +5,9 @@
 // working graph and marks the task done) or Skip. Every change is saved to the task as it happens.
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { deleteTaskImage, listTaskImages, taskImageUrl, uploadTaskImage, type TaskImage, type TaskStatus } from "../tasks/api";
+import { deleteTaskImage, listTaskImages, taskImageUrl, uploadTaskImage, type EditTask, type TaskImage, type TaskStatus } from "../tasks/api";
 import { loadAround } from "../navigate";
 import { tagsToText, textToTags, type AssignedFilter } from "../lib/tasks";
 import type { EditorStore } from "../useEditorStore";
@@ -104,6 +104,72 @@ function TaskPhotos({ taskId, imageCount, canEdit, onChange }: { taskId: number;
 
 const STATUS_LABEL: Record<TaskStatus, string> = { pending: "Pending", done: "Done (accepted)", skipped: "Skipped" };
 
+const LIST_WINDOW = 100; // rows drawn around the current one; the list can hold thousands
+
+const ROW_STATUS: Record<TaskStatus, { text: string; cls: string }> = {
+  done: { text: "✓ Edited", cls: "text-green-500" },
+  skipped: { text: "Skipped", cls: "text-amber-500" },
+  pending: { text: "Not edited", cls: "text-[color:var(--text-muted)]" },
+};
+
+// All the tasks behind the current filters and which are already edited. Click a row to go to it.
+function TaskList({ t, onOpen }: { t: EditorStore["tasks"]; onOpen: (task: EditTask) => void }) {
+  const box = useRef<HTMLUListElement>(null);
+  const items = t.list;
+  const current = items ? items.findIndex((x) => x.id === t.currentId) : -1;
+  const from = Math.max(0, Math.min(current - LIST_WINDOW / 2, (items?.length ?? 0) - LIST_WINDOW));
+
+  // Keep the current row in sight, scrolling only the list (not the whole panel).
+  useEffect(() => {
+    const ul = box.current;
+    const li = ul?.querySelector<HTMLElement>("[aria-current]");
+    if (ul && li) ul.scrollTop = li.offsetTop - ul.clientHeight / 2 + li.clientHeight / 2;
+  }, [current, items]);
+
+  if (!items) return <div className="text-[11px] text-[color:var(--text-muted)]">Loading the task list…</div>;
+
+  const n = { done: 0, skipped: 0, pending: 0 };
+  for (const x of items) n[x.status]++;
+  const total =
+    t.assigned === "me"
+      ? `${items.length} assigned to you`
+      : t.assigned === "unassigned"
+        ? `${items.length} unassigned`
+        : `${items.length} tasks, ${items.filter((x) => x.assignedToId).length} assigned`;
+
+  return (
+    <>
+      <div className={heading}>All tasks</div>
+      <div className="text-[11px] text-[color:var(--text-primary)]">
+        {total} · {n.done} edited · {n.skipped} skipped · {n.pending} left
+      </div>
+      <ul ref={box} className="relative max-h-48 shrink-0 overflow-y-auto rounded-md border border-[color:var(--border)]">
+        {items.slice(from, from + LIST_WINDOW).map((x, i) => (
+          <li key={x.id} aria-current={x.id === t.currentId ? "true" : undefined}>
+            <button
+              type="button"
+              onClick={() => onOpen(x)}
+              title={x.assignedToName ? `Assigned to ${x.assignedToName}` : "Unassigned"}
+              className={cn("flex w-full items-center gap-2 px-2 py-1 text-left text-[11px] hover:bg-[color:var(--surface-3)]", x.id === t.currentId && "bg-[color:var(--orange-500)]/15")}
+            >
+              <span className="w-8 shrink-0 tabular-nums text-[color:var(--text-muted)]">{from + i + 1}.</span>
+              <span className="min-w-0 flex-1 truncate text-[color:var(--text-primary)]">
+                {t.typeById.get(x.type)?.label ?? x.type.replace(/_/g, " ")} #{x.id}
+              </span>
+              <span className={cn("shrink-0", ROW_STATUS[x.status].cls)}>{ROW_STATUS[x.status].text}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {items.length > LIST_WINDOW ? (
+        <div className="text-[10px] text-[color:var(--text-muted)]">
+          Rows {from + 1}–{from + LIST_WINDOW} of {items.length}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export default function TasksPanel({ store, onClose }: { store: EditorStore; onClose: () => void }) {
   const t = store.tasks;
   const { selectedId } = t;
@@ -116,14 +182,17 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
   const movedBy = sel ? metersBetween([sel.sourceLat, sel.sourceLon], [sel.lat, sel.lon]) : 0;
   const typeOf = (id: string) => t.typeById.get(id);
 
-  async function go(dir: 1 | -1) {
-    const next = await t.step(dir);
+  function show(task: EditTask) {
     const map = store.mapRef.current;
-    if (next) {
-      map?.setView([next.lat, next.lon], Math.max(map.getZoom(), 19));
-      // Load the roads there too, but never over unsaved edits (a load replaces the working data).
-      if (store.autoLoad && !store.hasUnsavedChanges) loadAround(store, next.lat, next.lon, 18);
-    } else if (t.enabledTypes.size === 0) store.flash("Tick at least one type first.");
+    map?.setView([task.lat, task.lon], Math.max(map.getZoom(), 19));
+    // Load the roads there too, but never over unsaved edits (a load replaces the working data).
+    if (store.autoLoad && !store.hasUnsavedChanges) loadAround(store, task.lat, task.lon, 18);
+  }
+
+  function go(dir: 1 | -1) {
+    const next = t.step(dir);
+    if (next) show(next);
+    else if (t.enabledTypes.size === 0) store.flash("Tick at least one type first.");
     else store.flash("No tasks match these filters.");
   }
 
@@ -167,7 +236,7 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
       {t.types.length ? (
         <>
           <div className="text-[10px] text-[color:var(--text-muted)]">
-            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Use Next (or click a dot), drag it onto the real object, check the tags, then Accept. Every change is saved. {t.assigned === "me" ? "Your tasks" : t.assigned === "unassigned" ? "Unassigned" : "Overall"}: {t.counts.pending} pending · {t.counts.done} done · {t.counts.skipped} skipped
+            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Use Next (or click a dot), drag it onto the real object, check the tags, then Accept. Every change is saved.
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -221,10 +290,10 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
           </div>
 
           <div className="flex items-center gap-2">
-            <button type="button" className={btn} onClick={() => void go(-1)}>
+            <button type="button" className={btn} disabled={!t.list} onClick={() => go(-1)}>
               ← Previous
             </button>
-            <button type="button" className={cn(primary, "flex-1")} onClick={() => void go(1)}>
+            <button type="button" className={cn(primary, "flex-1")} disabled={!t.list} onClick={() => go(1)}>
               Next →
             </button>
             {t.position ? (
@@ -287,6 +356,8 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
           ) : (
             <div className="text-[11px] text-[color:var(--text-muted)]">No dot selected.</div>
           )}
+
+          <TaskList t={t} onOpen={(task) => (t.visit(task), show(task))} />
         </>
       ) : (
         <div className="text-[color:var(--text-muted)]">Loading…</div>
