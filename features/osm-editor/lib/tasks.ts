@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCurrentAdmin } from "@/features/verification/verification-queue/api";
-import { fetchTaskSummary, listTasksInBounds, listTaskTypes, patchTask, type EditTask, type TaskPatch, type TaskStatus, type TaskSummaryRow, type TaskType } from "../tasks/api";
+import { fetchTaskSummary, listTasks, listTasksInBounds, listTaskTypes, patchTask, type EditTask, type TaskPatch, type TaskStatus, type TaskSummaryRow, type TaskType } from "../tasks/api";
 import type { Bounds } from "./location";
 
 export type { EditTask, TaskType };
@@ -51,6 +51,19 @@ export function textToTags(text: string): Record<string, string> {
   return out;
 }
 
+// The server's list order (z, x, y, id).
+const compareTasks = (a: EditTask, b: EditTask) => a.z - b.z || a.x - b.x || a.y - b.y || a.id - b.id;
+
+// Every task matching the filters, not just the ones in view.
+async function listAllTasks(p: { types: string[]; status: TaskStatus; assigned: string }): Promise<EditTask[]> {
+  const out: EditTask[] = [];
+  for (;;) {
+    const r = await listTasks({ ...p, limit: 5000, offset: out.length });
+    out.push(...r.data);
+    if (r.data.length === 0 || out.length >= r.total) return out;
+  }
+}
+
 export function useEditTasks() {
   const [open, setOpen] = useState(false); // layer visible
   const [types, setTypes] = useState<TaskType[]>([]);
@@ -61,6 +74,8 @@ export function useEditTasks() {
   // Workers see only their own share by default; admins (who hand the work out) see everything.
   const [assigned, setAssigned] = useState<AssignedFilter>("me");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [myId, setMyId] = useState<string | null>(null);
+  const adminDefaulted = useRef(false); // so reopening the panel keeps the chosen filter
   const [items, setItems] = useState<EditTask[]>([]);
   const [summary, setSummary] = useState<TaskSummaryRow[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -94,7 +109,11 @@ export function useEditTasks() {
     void fetchCurrentAdmin().then((me) => {
       const admin = me?.permissionLevel === "ADMIN";
       setIsAdmin(admin);
-      if (admin) setAssigned("all");
+      setMyId(me?.adminId ?? null);
+      if (admin && !adminDefaulted.current) {
+        adminDefaulted.current = true;
+        setAssigned("all");
+      }
     });
   }, [open]);
   useEffect(() => {
@@ -169,6 +188,59 @@ export function useEditTasks() {
   }, [byId]);
   const typeById = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
 
+  // Previous / Next: walk the whole filtered list. The list is fetched once per filter choice;
+  // `cursor` is the last task visited, so finishing a task does not lose your place.
+  const filterKey = `${typesKey}|${status}|${assigned}`;
+  const queue = useRef<{ key: string; items: EditTask[] } | null>(null);
+  const cursor = useRef<EditTask | null>(null);
+  const stepping = useRef(false);
+  const [position, setPosition] = useState<{ key: string; id: number; index: number; total: number } | null>(null);
+
+  /** Selects the next (1) or previous (-1) task and returns it so the map can go there; null if there is none. */
+  const step = useCallback(
+    async (dir: 1 | -1): Promise<EditTask | null> => {
+      if (stepping.current || enabledTypes.size === 0) return null;
+      stepping.current = true;
+      try {
+        setError(null);
+        if (queue.current?.key !== filterKey) {
+          const all = await listAllTasks({ types: [...enabledTypes], status, assigned: assigned === "all" ? "" : assigned });
+          queue.current = { key: filterKey, items: all.sort(compareTasks) };
+          cursor.current = null;
+        }
+        const list = queue.current.items;
+        if (list.length === 0) return null;
+        // A dot clicked on the map moves the cursor there.
+        const from = (selectedId != null ? byId.get(selectedId) : undefined) ?? cursor.current;
+        let i = dir === 1 ? 0 : list.length - 1;
+        if (from) {
+          if (dir === 1) i = Math.max(0, list.findIndex((x) => compareTasks(x, from) > 0)); // -1 wraps to the start
+          else {
+            const before = list.filter((x) => compareTasks(x, from) < 0).length;
+            i = (before || list.length) - 1;
+          }
+        }
+        const next = list[i];
+        cursor.current = next;
+        setPosition({ key: filterKey, id: next.id, index: i + 1, total: list.length });
+        if (byId.has(next.id)) {
+          pendingSelect.current = null;
+          setSelectedId(next.id);
+        } else {
+          setSelectedId(null);
+          pendingSelect.current = next.id; // selected once the map has loaded it
+        }
+        return next;
+      } catch (e) {
+        setError(`Could not load the task list: ${e instanceof Error ? e.message : e}`);
+        return null;
+      } finally {
+        stepping.current = false;
+      }
+    },
+    [filterKey, enabledTypes, status, assigned, selectedId, byId],
+  );
+
   const toggleType = useCallback((id: string) => {
     setEnabledTypes((s) => {
       const n = new Set(s);
@@ -185,6 +257,8 @@ export function useEditTasks() {
     async (id: number, patch: TaskPatch) => {
       try {
         const row = await patchTask(id, patch);
+        const q = queue.current;
+        if (q) q.items = row.status !== status ? q.items.filter((x) => x.id !== id) : q.items.map((x) => (x.id === id ? row : x));
         if (row.status !== status) dropRow(id);
         else replaceRow(row);
         if (patch.status) refreshStats();
@@ -206,21 +280,25 @@ export function useEditTasks() {
   );
   const resetPosition = useCallback((id: number) => void save(id, { resetPosition: true }), [save]);
 
-  // Totals for the tasks you can see (your own, or everyone's for an admin), per status and per type.
+  // Totals for the chosen "assigned" filter, per status and per type.
+  const shown = useMemo(
+    () => summary.filter((s) => (assigned === "all" ? true : assigned === "me" ? s.workerId === myId : s.workerId == null)),
+    [summary, assigned, myId],
+  );
   const counts = useMemo(() => {
     const c = { pending: 0, done: 0, skipped: 0 };
-    for (const s of summary) {
+    for (const s of shown) {
       c.pending += s.pending;
       c.done += s.done;
       c.skipped += s.skipped;
     }
     return c;
-  }, [summary]);
+  }, [shown]);
   const typeCounts = useMemo(() => {
     const m: Record<string, number> = {};
-    for (const s of summary) m[s.type] = (m[s.type] ?? 0) + s.pending;
+    for (const s of shown) m[s.type] = (m[s.type] ?? 0) + s.pending;
     return m;
-  }, [summary]);
+  }, [shown]);
 
   return {
     open,
@@ -245,6 +323,8 @@ export function useEditTasks() {
     selectedId,
     setSelectedId,
     selectWhenLoaded,
+    step,
+    position: position && position.key === filterKey ? position : null,
     setBounds,
     save,
     move,

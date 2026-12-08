@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { deleteTaskImage, listTaskImages, taskImageUrl, uploadTaskImage, type TaskImage, type TaskStatus } from "../tasks/api";
+import { loadAround } from "../navigate";
 import { tagsToText, textToTags, type AssignedFilter } from "../lib/tasks";
 import type { EditorStore } from "../useEditorStore";
 import PanelShell from "./PanelShell";
@@ -115,6 +116,17 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
   const movedBy = sel ? metersBetween([sel.sourceLat, sel.sourceLon], [sel.lat, sel.lon]) : 0;
   const typeOf = (id: string) => t.typeById.get(id);
 
+  async function go(dir: 1 | -1) {
+    const next = await t.step(dir);
+    const map = store.mapRef.current;
+    if (next) {
+      map?.setView([next.lat, next.lon], Math.max(map.getZoom(), 19));
+      // Load the roads there too, but never over unsaved edits (a load replaces the working data).
+      if (store.autoLoad && !store.hasUnsavedChanges) loadAround(store, next.lat, next.lon, 18);
+    } else if (t.enabledTypes.size === 0) store.flash("Tick at least one type first.");
+    else store.flash("No tasks match these filters.");
+  }
+
   async function accept() {
     if (!sel) return;
     if (!store.changeset) {
@@ -155,7 +167,7 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
       {t.types.length ? (
         <>
           <div className="text-[10px] text-[color:var(--text-muted)]">
-            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Click a dot, drag it onto the real object, check the tags, then Accept. Every change is saved. {t.assigned === "me" ? "Showing your tasks. " : ""}Overall: {t.counts.pending} pending · {t.counts.done} done · {t.counts.skipped} skipped
+            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Use Next (or click a dot), drag it onto the real object, check the tags, then Accept. Every change is saved. {t.assigned === "me" ? "Your tasks" : t.assigned === "unassigned" ? "Unassigned" : "Overall"}: {t.counts.pending} pending · {t.counts.done} done · {t.counts.skipped} skipped
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -179,6 +191,48 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
               onDone={() => (t.setAssigned("me"), t.setStatus("pending"), t.reload())}
             />
           ) : null}
+
+          <div className={heading}>Show</div>
+          <div className="flex gap-2">
+            <select value={t.status} onChange={(e) => (t.setSelectedId(null), t.setStatus(e.target.value as TaskStatus))} className={cn(select, "min-w-0 flex-1")}>
+              {(Object.keys(STATUS_LABEL) as TaskStatus[]).map((s) => (
+                <option key={s} value={s}>
+                  {STATUS_LABEL[s]}
+                </option>
+              ))}
+            </select>
+            <select value={t.assigned} onChange={(e) => (t.setSelectedId(null), t.setAssigned(e.target.value as AssignedFilter))} className={cn(select, "min-w-0 flex-1")}>
+              <option value="me">Assigned to me</option>
+              {t.isAdmin ? <option value="unassigned">Unassigned</option> : null}
+              {t.isAdmin ? <option value="all">Everyone</option> : null}
+            </select>
+          </div>
+
+          <div className={heading}>Types (pending)</div>
+          <div className="flex flex-col gap-1">
+            {t.types.map((ty) => (
+              <label key={ty.id} className="flex items-center gap-2 text-[12px] text-[color:var(--text-primary)]">
+                <input type="checkbox" checked={t.enabledTypes.has(ty.id)} onChange={() => t.toggleType(ty.id)} />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/50" style={{ background: ty.color }} />
+                {ty.label}
+                <span className="ml-auto tabular-nums text-[color:var(--text-muted)]">{t.typeCounts[ty.id] ?? 0}</span>
+              </label>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button type="button" className={btn} onClick={() => void go(-1)}>
+              ← Previous
+            </button>
+            <button type="button" className={cn(primary, "flex-1")} onClick={() => void go(1)}>
+              Next →
+            </button>
+            {t.position ? (
+              <span className="text-[11px] tabular-nums text-[color:var(--text-muted)]">
+                {t.position.index} / {t.position.total}
+              </span>
+            ) : null}
+          </div>
 
           {sel ? (
             <div className="flex flex-col gap-2 rounded-lg border border-[color:var(--orange-400)]/30 p-2">
@@ -233,32 +287,6 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
           ) : (
             <div className="text-[11px] text-[color:var(--text-muted)]">No dot selected.</div>
           )}
-
-          <div className={heading}>Show</div>
-          <select value={t.status} onChange={(e) => (t.setSelectedId(null), t.setStatus(e.target.value as TaskStatus))} className={select}>
-            {(Object.keys(STATUS_LABEL) as TaskStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-          <select value={t.assigned} onChange={(e) => (t.setSelectedId(null), t.setAssigned(e.target.value as AssignedFilter))} className={select}>
-            <option value="me">Assigned to me</option>
-            {t.isAdmin ? <option value="unassigned">Unassigned</option> : null}
-            {t.isAdmin ? <option value="all">Everyone</option> : null}
-          </select>
-
-          <div className={heading}>Types (pending)</div>
-          <div className="flex flex-col gap-1">
-            {t.types.map((ty) => (
-              <label key={ty.id} className="flex items-center gap-2 text-[12px] text-[color:var(--text-primary)]">
-                <input type="checkbox" checked={t.enabledTypes.has(ty.id)} onChange={() => t.toggleType(ty.id)} />
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/50" style={{ background: ty.color }} />
-                {ty.label}
-                <span className="ml-auto tabular-nums text-[color:var(--text-muted)]">{t.typeCounts[ty.id] ?? 0}</span>
-              </label>
-            ))}
-          </div>
         </>
       ) : (
         <div className="text-[color:var(--text-muted)]">Loading…</div>
