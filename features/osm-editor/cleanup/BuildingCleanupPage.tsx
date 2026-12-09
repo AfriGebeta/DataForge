@@ -199,7 +199,7 @@ export default function BuildingCleanupPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[color:var(--border)] p-3">
-            <select className={input} value={runId ?? ""} onChange={(e) => { setRunId(Number(e.target.value)); setPage(0); setSelected(new Set()); }}>
+            <select className={input} style={{ width: "auto" }} value={runId ?? ""} onChange={(e) => { setRunId(Number(e.target.value)); setPage(0); setSelected(new Set()); }}>
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
                   Run {r.id}{r.area ? ` · ${r.area}` : ""} · {r.createdAt.slice(0, 10)}{r.status === "applied" ? " · applied" : ""}
@@ -249,12 +249,12 @@ export default function BuildingCleanupPage() {
                 {t.label}{run ? ` (${t.count(run)})` : ""}
               </button>
             ))}
-            <select className={input + " ml-auto"} value={reason} onChange={(e) => { setReason(e.target.value); setPage(0); }}>
+            <select className={input + " ml-auto"} style={{ width: "auto" }} value={reason} onChange={(e) => { setReason(e.target.value); setPage(0); }}>
               <option value="">Road and roundabout</option>
               <option value="on_road">On a main road</option>
               <option value="roundabout">Inside a roundabout</option>
             </select>
-            <select className={input} value={sort} onChange={(e) => { setSort(e.target.value); setPage(0); }}>
+            <select className={input} style={{ width: "auto" }} value={sort} onChange={(e) => { setSort(e.target.value); setPage(0); }}>
               <option value="-score">Highest score first</option>
               <option value="score">Lowest score first</option>
               <option value="">In order found</option>
