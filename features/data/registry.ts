@@ -5,6 +5,7 @@ import RawIngestsPage from './raw-ingests';
 import SchemasPage from './schemas';
 import CursorsPage from './cursors';
 import DeadLettersPage from './dead-letters';
+import ReplayPage from './replay';
 
 export const pages = {
   'data-sources': DataSourcesPage,
@@ -13,6 +14,7 @@ export const pages = {
   'schemas': SchemasPage,
   'cursors': CursorsPage,
   'dlq': DeadLettersPage,
+  'replay': ReplayPage,
 } satisfies Record<string, ComponentType>;
 
 export type PageId = keyof typeof pages;

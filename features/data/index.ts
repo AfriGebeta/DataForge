@@ -5,6 +5,7 @@ export { RawIngestsPage } from './raw-ingests';
 export { SchemasPage } from './schemas';
 export { CursorsPage } from './cursors';
 export { DeadLettersPage } from './dead-letters';
+export { ReplayPage } from './replay';
 export { navGroup } from './nav';
 export { pages } from './registry';
 export { pageTitles } from './page-titles';
