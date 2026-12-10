@@ -1,23 +1,26 @@
 "use client";
 
-// Building cleanup — fake buildings on main roads and inside roundabouts, found in the map tiles by
-// PlaceForge's scripts/building_cleanup and checked against the satellite picture. Each has a score
-// (0-100, how sure the scanner is that it is fake). PlaceForge approves the ones at or above the run's
-// auto-approve score; a reviewer looks at the before/after pictures of the rest and approves the
-// removal or rejects it (the building is real). The script then removes the approved ones from the tiles.
+// Building cleanup — fake building outlines on main roads and inside roundabouts, found in the map
+// editor's data by PlaceForge's scripts/building_cleanup and checked against the satellite picture.
+// Each has a score (0-100, how sure the scanner is that it is fake). PlaceForge approves the ones at or
+// above the run's auto-approve score; a reviewer looks at the before/after pictures of the rest and
+// approves the removal or rejects it (the building is real). "Delete in map editor" then deletes the
+// approved ones like any map edit: in a changeset, each only if nobody edited it since the scan.
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, Download, MapPin, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, History, MapPin, RotateCcw, Trash2, X } from "lucide-react";
 import { fetchCurrentAdmin } from "@/features/verification/verification-queue/api";
 import { formatMapParam } from "../lib/location";
 import {
-  candidateImageUrl, deleteRun, downloadRemovals, listCandidates, listRuns, markApplied, reviewCandidates,
-  type CandidateStatus, type CleanupCandidate, type CleanupRun,
+  applyRun, candidateImageUrl, deleteRun, listCandidates, listRuns, reviewCandidates,
+  type CandidateResult, type CandidateStatus, type CleanupCandidate, type CleanupRun,
 } from "./api";
 
 const PAGE_SIZE = 24;
 const REVIEWERS = new Set(["ADMIN", "DATA_REVIEWER", "DATA_VALIDATOR"]);
+// deleting in the map editor needs its write role
+const EDITORS = new Set(["ADMIN", "DATA_VALIDATOR"]);
 
 const input =
   "rounded-md border border-[color:var(--border)] bg-[color:var(--surface-1)] px-2.5 py-1.5 text-[12px] text-[color:var(--text-primary)] outline-none focus:border-[color:var(--orange-400)]/50";
@@ -25,13 +28,22 @@ const btn =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface-2)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--text-primary)] transition hover:bg-[color:var(--surface-3)] disabled:opacity-40";
 const primary = btn + " !bg-[color:var(--orange-400)]/20";
 
-const TABS: { id: string; label: string; status: CandidateStatus[]; count: (r: CleanupRun) => number }[] = [
+const TABS: { id: string; label: string; status: CandidateStatus[]; result?: string; applied?: boolean; count: (r: CleanupRun) => number }[] = [
   { id: "pending", label: "To review", status: ["pending"], count: (r) => r.pending },
   { id: "auto", label: "Approved automatically", status: ["auto_approved"], count: (r) => r.autoApproved },
   { id: "approved", label: "Approved by a person", status: ["approved"], count: (r) => r.approved },
   { id: "rejected", label: "Rejected (kept)", status: ["rejected"], count: (r) => r.rejected },
+  { id: "skipped", label: "Not deleted", status: [], result: "skipped", applied: true, count: (r) => r.skipped },
   { id: "all", label: "All", status: [], count: (r) => r.autoApproved + r.pending + r.approved + r.rejected },
 ];
+
+const RESULT_LABEL: Record<Exclude<CandidateResult, "">, string> = {
+  deleted: "deleted in the map editor",
+  changed: "not deleted: edited after the scan",
+  gone: "not deleted: already gone",
+  in_relation: "not deleted: part of a relation",
+  failed: "not deleted: error",
+};
 
 const STATUS_LABEL: Record<CandidateStatus, string> = {
   auto_approved: "approved automatically",
@@ -67,7 +79,7 @@ function Card({ c, run, canReview, selected, busy, onSelect, onReview }: {
           {c.score}
         </span>
         <span className="font-medium">{c.reason === "roundabout" ? "Inside a roundabout" : "On a main road"}</span>
-        <span className="text-[color:var(--text-muted)]">{c.layer === "3d" ? "3D layer" : "flat layer"}</span>
+        <span className="text-[color:var(--text-muted)]" title="The building's way in the map editor, and its version when scanned">way {c.osmWayId} v{c.osmVersion}</span>
         <span className="ml-auto text-[color:var(--text-muted)]">#{c.id}</span>
       </div>
       {c.hasImages ? (
@@ -89,6 +101,17 @@ function Card({ c, run, canReview, selected, busy, onSelect, onReview }: {
         <span>Size: {d.areaM2 != null ? `${Math.round(d.areaM2)} m²` : "—"}</span>
         <span>{STATUS_LABEL[c.status]}{c.reviewedByName ? ` by ${c.reviewedByName}` : ""}</span>
       </div>
+      {d.mappedOnPurpose?.length ? (
+        <div className="text-[11px] text-[color:var(--orange-400)]" title={Object.entries(d.tags ?? {}).map(([k, v]) => `${k}=${v}`).join("\n")}>
+          Has {d.mappedOnPurpose.join(", ")}{d.tags?.name ? ` “${d.tags.name}”` : ""}: someone mapped it on purpose, check it
+        </div>
+      ) : null}
+      {c.result ? (
+        <div className={`text-[11px] font-medium ${c.result === "deleted" ? "text-[#3cb44b]" : "text-[color:var(--orange-400)]"}`}>
+          {RESULT_LABEL[c.result]}
+          {c.changesetId ? <> · <Link className="underline" href={`/osm-editor/history?changeset=${c.changesetId}`}>changeset {c.changesetId}</Link></> : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-1.5">
         <Link className={btn} href={`/osm-editor#map=${formatMapParam(19, c.lat, c.lon)}`} target="_blank"><MapPin size={12} /> Map</Link>
         {open && c.status !== "approved" && c.status !== "auto_approved" ? (
@@ -106,7 +129,7 @@ function Card({ c, run, canReview, selected, busy, onSelect, onReview }: {
 }
 
 export default function BuildingCleanupPage() {
-  const [me, setMe] = useState<{ admin: boolean; reviewer: boolean } | null>(null);
+  const [me, setMe] = useState<{ admin: boolean; reviewer: boolean; editor: boolean } | null>(null);
   const [runs, setRuns] = useState<CleanupRun[]>([]);
   const [runId, setRunId] = useState<number | null>(null);
   const [tab, setTab] = useState("pending");
@@ -123,8 +146,12 @@ export default function BuildingCleanupPage() {
 
   useEffect(() => {
     void fetchCurrentAdmin()
-      .then((m) => setMe({ admin: m?.permissionLevel === "ADMIN", reviewer: REVIEWERS.has(m?.permissionLevel ?? "") }))
-      .catch(() => setMe({ admin: false, reviewer: false }));
+      .then((m) => setMe({
+        admin: m?.permissionLevel === "ADMIN",
+        reviewer: REVIEWERS.has(m?.permissionLevel ?? ""),
+        editor: EDITORS.has(m?.permissionLevel ?? ""),
+      }))
+      .catch(() => setMe({ admin: false, reviewer: false, editor: false }));
   }, []);
 
   useEffect(() => {
@@ -137,18 +164,19 @@ export default function BuildingCleanupPage() {
   }, [reloadKey]);
 
   const run = runs.find((r) => r.id === runId) ?? null;
-  const status = TABS.find((t) => t.id === tab)?.status ?? [];
-  const statusKey = status.join(",");
+  const current = TABS.find((t) => t.id === tab);
+  const statusKey = (current?.status ?? []).join(",");
+  const result = current?.result ?? "";
 
   useEffect(() => {
     if (!runId) return;
-    void listCandidates(runId, { status: statusKey ? (statusKey.split(",") as CandidateStatus[]) : [], reason, sort, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
+    void listCandidates(runId, { status: statusKey ? (statusKey.split(",") as CandidateStatus[]) : [], result, reason, sort, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
       .then((r) => {
         setRows(r.items);
         setTotal(r.total);
       })
       .catch((e) => setMsg(e instanceof Error ? e.message : "Load failed"));
-  }, [runId, statusKey, reason, sort, page, reloadKey]);
+  }, [runId, statusKey, result, reason, sort, page, reloadKey]);
 
   async function act(fn: () => Promise<string>) {
     setBusy(true);
@@ -186,8 +214,10 @@ export default function BuildingCleanupPage() {
       <div>
         <h1 className="text-lg font-semibold">Building cleanup</h1>
         <p className="text-[color:var(--text-muted)]">
-          Fake buildings on main roads and in roundabouts, checked against the satellite picture. A score of {run?.autoApproveScore ?? 80} or more is
-          approved automatically; compare the pictures of the others and choose <b>Remove</b> (it is not a real building) or <b>Keep</b>.
+          Fake building outlines in the map editor, on main roads and in roundabouts, checked against the satellite picture. A score of{" "}
+          {run?.autoApproveScore ?? 80} or more is approved automatically; compare the pictures of the others and choose <b>Remove</b> (it is not a
+          real building) or <b>Keep</b>. When the review is done, <b>Delete in map editor</b> deletes the approved ones in a changeset, like any
+          map edit; a building someone edited after the scan is left alone.
         </p>
       </div>
       {msg ? <div className="rounded-md border border-[color:var(--border)] bg-[color:var(--surface-2)] px-3 py-2">{msg}</div> : null}
@@ -202,7 +232,7 @@ export default function BuildingCleanupPage() {
             <select className={input} style={{ width: "auto" }} value={runId ?? ""} onChange={(e) => { setRunId(Number(e.target.value)); setPage(0); setSelected(new Set()); }}>
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  Run {r.id}{r.area ? ` · ${r.area}` : ""} · {r.createdAt.slice(0, 10)}{r.status === "applied" ? " · applied" : ""}
+                  Run {r.id}{r.area ? ` · ${r.area}` : ""} · {r.createdAt.slice(0, 10)}{r.status === "applied" ? " · deleted in map editor" : ""}
                 </option>
               ))}
             </select>
@@ -212,27 +242,43 @@ export default function BuildingCleanupPage() {
                 <span><b>{run.pending}</b> to review</span>
                 <span><b>{run.approved}</b> approved</span>
                 <span><b>{run.rejected}</b> kept</span>
+                {run.status === "applied" ? (
+                  <span><b>{run.deleted}</b> deleted · <b>{run.skipped}</b> not deleted</span>
+                ) : null}
                 <span className="text-[color:var(--text-muted)]">
-                  {run.status === "applied" ? `applied to the tiles ${run.appliedAt?.slice(0, 10) ?? ""}${run.appliedByName ? ` by ${run.appliedByName}` : ""}` : "in review"}
+                  {run.status === "applied"
+                    ? `deleted in the map editor ${run.appliedAt?.slice(0, 10) ?? ""}${run.appliedByName ? ` by ${run.appliedByName}` : ""}`
+                    : run.status === "applying" ? "deleting in the map editor…" : "in review"}
                   {run.createdByName ? ` · uploaded by ${run.createdByName}` : ""}
                 </span>
+                {run.changesetIds?.length ? (
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <History size={12} />
+                    {run.changesetIds.map((id) => (
+                      <Link key={id} className="underline" href={`/osm-editor/history?changeset=${id}`}>changeset {id}</Link>
+                    ))}
+                  </span>
+                ) : null}
                 <div className="ml-auto flex gap-1.5">
-                  <button className={btn} disabled={busy} onClick={() => act(async () => (await downloadRemovals(run.id), "Downloaded"))} title="Everything that will be removed (automatic + approved), for the apply script">
-                    <Download size={12} /> Removals
-                  </button>
-                  {me.admin && run.status === "review" ? (
-                    <button className={btn} disabled={busy} title="Use after the script has removed them from the tiles"
+                  {me.editor && run.status === "review" ? (
+                    <button className={primary} disabled={busy || run.autoApproved + run.approved === 0}
+                      title="Open a changeset and delete the approved buildings in the map editor"
                       onClick={() => {
-                        if (run.pending > 0 && !window.confirm(`${run.pending} still wait for review; they will stay in the tiles. Mark the run as applied anyway?`)) return;
-                        void act(async () => (await markApplied(run.id, run.pending > 0), `Run ${run.id} marked as applied`));
+                        const n = run.autoApproved + run.approved;
+                        const wait = run.pending > 0 ? `\n\n${run.pending} still wait for review; they will not be deleted.` : "";
+                        if (!window.confirm(`Delete ${n} approved buildings in the map editor? They go into a changeset under your name; a building someone edited after the scan is left alone.${wait}`)) return;
+                        void act(async () => {
+                          const r = await applyRun(run.id, run.pending > 0);
+                          return `Deleted ${r.deleted} buildings in changeset ${r.changesetIds.join(", ")}${r.skipped ? `; ${r.skipped} not deleted (see “Not deleted”)` : ""}`;
+                        });
                       }}>
-                      Mark applied
+                      <Trash2 size={12} /> Delete in map editor
                     </button>
                   ) : null}
                   {me.admin ? (
                     <button className={btn} disabled={busy}
                       onClick={() => {
-                        if (!window.confirm(`Delete run ${run.id} with all its buildings, reviews and pictures? This can't be undone.`)) return;
+                        if (!window.confirm(`Delete run ${run.id} with its review and pictures? This can't be undone. Buildings already deleted in the map editor stay deleted.`)) return;
                         void act(async () => (await deleteRun(run.id), `Deleted run ${run.id}`));
                       }}>
                       <Trash2 size={12} />
@@ -244,7 +290,7 @@ export default function BuildingCleanupPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {TABS.map((t) => (
+            {TABS.filter((t) => !t.applied || run?.status === "applied").map((t) => (
               <button key={t.id} className={tab === t.id ? primary : btn} onClick={() => { setTab(t.id); setPage(0); setSelected(new Set()); }}>
                 {t.label}{run ? ` (${t.count(run)})` : ""}
               </button>

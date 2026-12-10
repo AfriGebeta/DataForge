@@ -4,6 +4,8 @@ import { API_BASE_URL } from "@/lib/api-config";
 const ENDPOINT = `${API_BASE_URL}/api/v1/building-cleanup`;
 
 export type CandidateStatus = "auto_approved" | "pending" | "approved" | "rejected";
+/** What applying the run did to a building ("" = not applied yet). */
+export type CandidateResult = "" | "deleted" | "changed" | "gone" | "in_relation" | "failed";
 
 export interface CleanupRun {
   id: number;
@@ -14,7 +16,9 @@ export interface CleanupRun {
   maxLon: number;
   autoApproveScore: number;
   note: string;
-  status: "review" | "applied";
+  status: "review" | "applying" | "applied";
+  /** Map editor changesets the deletions went into. */
+  changesetIds: number[];
   appliedAt: string | null;
   appliedByName: string | null;
   createdByName: string | null;
@@ -23,13 +27,18 @@ export interface CleanupRun {
   pending: number;
   approved: number;
   rejected: number;
+  deleted: number;
+  /** Approved, but not deleted when applying (edited since the scan, already gone, in a relation). */
+  skipped: number;
 }
 
 export interface CleanupCandidate {
   id: number;
   runId: number;
   key: string;
-  layer: "flat" | "3d";
+  /** The building's way in the map editor, and its version when scanned. */
+  osmWayId: number;
+  osmVersion: number;
   reason: "on_road" | "roundabout";
   score: number;
   details: {
@@ -37,11 +46,15 @@ export interface CleanupCandidate {
     looksLikeRoad?: number | null;
     inRoundabout?: number;
     areaM2?: number;
-    tile?: string;
+    tags?: Record<string, string>;
+    /** Tags (name, address, amenity, ...) that show someone mapped it on purpose. */
+    mappedOnPurpose?: string[];
   };
   lat: number;
   lon: number;
   status: CandidateStatus;
+  result: CandidateResult;
+  changesetId: number | null;
   hasImages: boolean;
   reviewedByName: string | null;
   reviewedAt: string | null;
@@ -67,12 +80,12 @@ export async function listRuns(): Promise<CleanupRun[]> {
 
 export async function listCandidates(
   runId: number,
-  q: { status?: CandidateStatus[]; reason?: string; layer?: string; sort?: string; limit: number; offset: number },
+  q: { status?: CandidateStatus[]; reason?: string; result?: string; sort?: string; limit: number; offset: number },
 ): Promise<{ items: CleanupCandidate[]; total: number }> {
   const p = new URLSearchParams({ limit: String(q.limit), offset: String(q.offset) });
   if (q.status?.length) p.set("status", q.status.join(","));
   if (q.reason) p.set("reason", q.reason);
-  if (q.layer) p.set("layer", q.layer);
+  if (q.result) p.set("result", q.result);
   if (q.sort) p.set("sort", q.sort);
   return json(await apiFetch(`${ENDPOINT}/runs/${runId}/candidates?${p}`));
 }
@@ -87,24 +100,17 @@ export async function reviewCandidates(runId: number, ids: number[], status: "ap
   );
 }
 
-export async function markApplied(runId: number, force = false): Promise<CleanupRun> {
-  return json(await apiFetch(`${ENDPOINT}/runs/${runId}/applied${force ? "?force=true" : ""}`, { method: "POST" }));
+/**
+ * Deletes the approved buildings in the map editor: opens a changeset, deletes each one only if nobody
+ * edited it since the scan, closes the changeset. force = go ahead while some still wait for review
+ * (those are not deleted).
+ */
+export async function applyRun(runId: number, force = false): Promise<CleanupRun> {
+  return json(await apiFetch(`${ENDPOINT}/runs/${runId}/apply${force ? "?force=true" : ""}`, { method: "POST" }));
 }
 
 export async function deleteRun(runId: number): Promise<void> {
   await json(await apiFetch(`${ENDPOINT}/runs/${runId}`, { method: "DELETE" }));
-}
-
-/** Downloads what applying the run removes from the tiles, as GeoJSON (for the apply script without API access). */
-export async function downloadRemovals(runId: number): Promise<void> {
-  const res = await apiFetch(`${ENDPOINT}/runs/${runId}/removals.geojson`);
-  if (!res.ok) throw new Error(`Download failed (${res.status})`);
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `building-cleanup-${runId}-removals.geojson`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 /** <img> can't send the Authorization header, so the picture route takes the token in the query. */
