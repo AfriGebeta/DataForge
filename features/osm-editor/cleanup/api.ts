@@ -19,6 +19,10 @@ export interface CleanupRun {
   status: "review" | "applying" | "applied";
   /** Map editor changesets the deletions went into. */
   changesetIds: number[];
+  /** Last sign of life of the apply, while applying. */
+  applyingAt: string | null;
+  /** Applying, but no sign of life for 10 minutes: the apply died. Applying again carries on. */
+  stale: boolean;
   appliedAt: string | null;
   appliedByName: string | null;
   createdByName: string | null;

@@ -248,7 +248,11 @@ export default function BuildingCleanupPage() {
                 <span className="text-[color:var(--text-muted)]">
                   {run.status === "applied"
                     ? `deleted in the map editor ${run.appliedAt?.slice(0, 10) ?? ""}${run.appliedByName ? ` by ${run.appliedByName}` : ""}`
-                    : run.status === "applying" ? "deleting in the map editor…" : "in review"}
+                    : run.status === "applying"
+                      ? run.stale
+                        ? `deleting stopped half way (no progress since ${run.applyingAt?.slice(11, 16) ?? "?"} UTC)`
+                        : "deleting in the map editor…"
+                      : "in review"}
                   {run.createdByName ? ` · uploaded by ${run.createdByName}` : ""}
                 </span>
                 {run.changesetIds?.length ? (
@@ -260,19 +264,25 @@ export default function BuildingCleanupPage() {
                   </span>
                 ) : null}
                 <div className="ml-auto flex gap-1.5">
-                  {me.editor && run.status === "review" ? (
+                  {me.editor && (run.status === "review" || run.stale) ? (
                     <button className={primary} disabled={busy || run.autoApproved + run.approved === 0}
-                      title="Open a changeset and delete the approved buildings in the map editor"
+                      title={run.stale
+                        ? "The last delete stopped half way (server restart?). Carry on with the buildings it did not get to."
+                        : "Open a changeset and delete the approved buildings in the map editor"}
                       onClick={() => {
                         const n = run.autoApproved + run.approved;
                         const wait = run.pending > 0 ? `\n\n${run.pending} still wait for review; they will not be deleted.` : "";
-                        if (!window.confirm(`Delete ${n} approved buildings in the map editor? They go into a changeset under your name; a building someone edited after the scan is left alone.${wait}`)) return;
+                        const ask = run.stale
+                          ? `The last delete stopped half way. Carry on deleting the approved buildings it did not get to? It goes on in a new changeset under your name.${wait}`
+                          : `Delete ${n} approved buildings in the map editor? They go into a changeset under your name; a building someone edited after the scan is left alone.${wait}`;
+                        if (!window.confirm(ask)) return;
                         void act(async () => {
                           const r = await applyRun(run.id, run.pending > 0);
-                          return `Deleted ${r.deleted} buildings in changeset ${r.changesetIds.join(", ")}${r.skipped ? `; ${r.skipped} not deleted (see “Not deleted”)` : ""}`;
+                          const where = r.changesetIds.length ? ` in changeset ${r.changesetIds.join(", ")}` : "";
+                          return `Deleted ${r.deleted} buildings${where}${r.skipped ? `; ${r.skipped} not deleted (see “Not deleted”)` : ""}`;
                         });
                       }}>
-                      <Trash2 size={12} /> Delete in map editor
+                      <Trash2 size={12} /> {run.stale ? "Carry on deleting" : "Delete in map editor"}
                     </button>
                   ) : null}
                   {me.admin ? (
