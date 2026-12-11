@@ -30,6 +30,7 @@ import type { Entity } from "./lib/graph";
 import PresetPicker from "./PresetPicker";
 import RelationMembership from "./RelationMembership";
 import SaveReviewModal from "./SaveReviewModal";
+import SyncTileButton from "./SyncTileButton";
 import ShortcutsPanel from "./ShortcutsPanel";
 import { useEditorStore, type SelectionEntry } from "./useEditorStore";
 import type { BoundingBox, OsmTags } from "./types";
@@ -590,6 +591,7 @@ export default function OsmEditorPage() {
             {t("toolbar.importOsm")}
           </button>
           <input ref={fileInputRef} type="file" accept=".osm,.xml" hidden onChange={(e) => void handleImportFile(e)} />
+          <SyncTileButton className={secondaryButtonClass} activeClassName={activeToolButtonClass} flash={store.flash} />
           <button
             type="button"
             onClick={() => store.setRoundaboutPicking(!store.roundaboutPicking)}

@@ -2,11 +2,13 @@ import type { AdminRole, PlaceAttributeCatalogEntry, SettingsData } from "../../
 import AllowedLanguagesCard from "./AllowedLanguagesCard";
 import OutdatedPlacesCard from "./OutdatedPlacesCard";
 import PlaceAttributeCatalogCard from "./PlaceAttributeCatalogCard";
+import TileBuildCard from "./TileBuildCard";
 import UserRolesCard from "./UserRolesCard";
 
 type Props = {
   data: SettingsData;
   onStaleDaysChange: (value: number) => void;
+  onTileBuildIntervalChange: (value: number) => void;
   onRoleChange: (value: AdminRole) => void;
   onAllowedLanguagesChange: (value: string[]) => void;
   onPlaceAttributeCatalogChange: (value: PlaceAttributeCatalogEntry[]) => void;
@@ -19,6 +21,7 @@ type Props = {
 export default function SettingsSection({
   data,
   onStaleDaysChange,
+  onTileBuildIntervalChange,
   onRoleChange,
   onAllowedLanguagesChange,
   onPlaceAttributeCatalogChange,
@@ -39,6 +42,12 @@ export default function SettingsSection({
           <OutdatedPlacesCard
             staleDaysThreshold={data.staleDaysThreshold}
             onChange={onStaleDaysChange}
+          />
+        </div>
+        <div>
+          <TileBuildCard
+            hours={data.tileBuildIntervalHours}
+            onChange={onTileBuildIntervalChange}
           />
         </div>
         <div>

@@ -66,6 +66,7 @@ export default function SettingsPage() {
       <SettingsSection
         data={data}
         onStaleDaysChange={(v) => setData({ ...data, staleDaysThreshold: v })}
+        onTileBuildIntervalChange={(v) => setData({ ...data, tileBuildIntervalHours: v })}
         onRoleChange={(v: AdminRole) => setData({ ...data, defaultAdminRole: v })}
         onAllowedLanguagesChange={(v) => setData({ ...data, allowedLanguages: v })}
         onPlaceAttributeCatalogChange={(v) => setData({ ...data, placeAttributeCatalog: v })}
