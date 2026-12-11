@@ -125,6 +125,10 @@ export default function DrawController({ store }: { store: EditorStore }) {
   function place(latlng: L.LatLng, alt: boolean) {
     // Add-note mode: the click only picks a spot; the panel saves the note.
     // Notes aren't edits, so the minimum-edit-zoom gate doesn't apply.
+    if (store.mode === "addPlace") {
+      store.setPlaceDraft({ lat: latlng.lat, lon: latlng.lng });
+      return;
+    }
     if (store.mode === "addNote") {
       store.setNoteDraft({ lat: latlng.lat, lon: latlng.lng });
       return;
@@ -183,7 +187,7 @@ export default function DrawController({ store }: { store: EditorStore }) {
   });
 
   useEffect(() => {
-    if (!drawingLine && store.mode !== "drawPoint" && store.mode !== "addNote") return;
+    if (!drawingLine && store.mode !== "drawPoint" && store.mode !== "addNote" && store.mode !== "addPlace") return;
     function onKeyDown(e: KeyboardEvent) {
       if (isTypingTarget(e.target)) return;
       if (e.key === "Escape") {
