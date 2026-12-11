@@ -29,3 +29,13 @@ export const tasksPageConfig = {
   path: "/osm-editor/tasks",
   apiEndpoint: "/api/v1/edit-tasks",
 } satisfies PageConfig;
+
+export const cleanupPageConfig = {
+  id: "building-cleanup",
+  label: "Building Cleanup",
+  title: "Building Cleanup",
+  icon: "ti-building",
+  slug: "osm-editor/building-cleanup",
+  path: "/osm-editor/building-cleanup",
+  apiEndpoint: "/api/v1/building-cleanup",
+} satisfies PageConfig;
