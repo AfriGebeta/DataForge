@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import Link from "next/link";
 import PlaceDetailPage from "@/features/verification/shared/PlaceDetailPage";
 import { GlassCard } from "@/features/shared/GlassCard";
 
@@ -61,7 +62,7 @@ export default function PlaceUpdatePage() {
             </div>
           </div>
           <p style={{ marginTop: 8, fontSize: 11, color: "var(--text-muted)" }}>
-            Not sure of the ID? Find it from <a href="/place/list" style={{ color: "var(--text-accent)" }}>Place List</a> first.
+            Not sure of the ID? Find it from <Link href="/place/list" style={{ color: "var(--text-accent)" }}>Place List</Link> first.
           </p>
         </GlassCard>
       </div>

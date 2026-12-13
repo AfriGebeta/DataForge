@@ -1,5 +1,6 @@
 "use client";
 
+import { createElement } from "react";
 import { getPageComponent } from "./page-registry";
 
 type ViewContentProps = {
@@ -22,9 +23,6 @@ export default function ViewContent({ activeView }: ViewContentProps) {
     );
   }
 
-  return (
-    <div className="content">
-      <Page />
-    </div>
-  );
+  // The registry returns the same component for a view every time, so nothing remounts.
+  return <div className="content">{createElement(Page)}</div>;
 }
