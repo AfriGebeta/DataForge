@@ -709,7 +709,7 @@ export default function OsmEditorMap({ store, registerBoundsGetter, loadedAreaBo
   // SVG nodes (the editor crawled on dense areas). Canvas hit-testing ignores
   // per-layer CSS, so the same modes also switch the canvas's own
   // pointer-events off (see the <style> block below).
-  const drawingActive = mode === "drawPoint" || mode === "drawLine" || mode === "drawArea" || mode === "addNote";
+  const drawingActive = mode === "drawPoint" || mode === "drawLine" || mode === "drawArea" || mode === "addNote" || mode === "addPlace";
 
   return (
     <MapContainer center={[9.03, 38.74]} zoom={14} maxZoom={MAX_MAP_ZOOM} doubleClickZoom={false} style={{ height: "100%", width: "100%" }} scrollWheelZoom keyboard={false} renderer={canvasRenderer}>
@@ -973,6 +973,7 @@ export default function OsmEditorMap({ store, registerBoundsGetter, loadedAreaBo
             );
           })
         : null}
+      {store.placeDraft ? <Marker position={[store.placeDraft.lat, store.placeDraft.lon]} icon={noteDivIcon("draft", true)} zIndexOffset={1100} interactive={false} /> : null}
       {store.noteDraft ? <Marker position={[store.noteDraft.lat, store.noteDraft.lon]} icon={noteDivIcon("draft", true)} zIndexOffset={1100} interactive={false} /> : null}
 
       {/* Points — standalone nodes belonging to no way. */}

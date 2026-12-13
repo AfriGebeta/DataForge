@@ -30,6 +30,8 @@ import type { Entity } from "./lib/graph";
 import PresetPicker from "./PresetPicker";
 import RelationMembership from "./RelationMembership";
 import SaveReviewModal from "./SaveReviewModal";
+import SyncTileButton from "./SyncTileButton";
+import AddPlaceDialog from "./AddPlaceDialog";
 import ShortcutsPanel from "./ShortcutsPanel";
 import { useEditorStore, type SelectionEntry } from "./useEditorStore";
 import type { BoundingBox, OsmTags } from "./types";
@@ -592,6 +594,16 @@ export default function OsmEditorPage() {
           <input ref={fileInputRef} type="file" accept=".osm,.xml" hidden onChange={(e) => void handleImportFile(e)} />
           <button
             type="button"
+            onClick={() => store.setMode(store.mode === "addPlace" ? "browse" : "addPlace")}
+            className={store.mode === "addPlace" ? activeToolButtonClass : secondaryButtonClass}
+            title="Add a business/POI to Forge (checked by GeoValidate, then shown on the map after the next tile build)"
+          >
+            <MapPin className="h-3.5 w-3.5" />
+            {store.mode === "addPlace" ? "Click map to place…" : "Add place"}
+          </button>
+          <SyncTileButton className={secondaryButtonClass} activeClassName={activeToolButtonClass} flash={store.flash} />
+          <button
+            type="button"
             onClick={() => store.setRoundaboutPicking(!store.roundaboutPicking)}
             disabled={!store.changeset}
             className={store.roundaboutPicking ? activeToolButtonClass : secondaryButtonClass}
@@ -782,6 +794,10 @@ export default function OsmEditorPage() {
           <div className="pointer-events-none absolute left-1/2 top-3 z-[1000] -translate-x-1/2 rounded-md border border-[color:var(--border)] bg-[color:var(--surface-2)]/95 px-3 py-1.5 text-[12px] text-[color:var(--text-primary)] shadow-lg">
             {store.transform.kind === "move" ? "Move" : "Rotate"}: move the mouse, click or Enter to confirm, Esc to cancel
           </div>
+        ) : null}
+
+        {store.placeDraft ? (
+          <AddPlaceDialog key={`${store.placeDraft.lat}:${store.placeDraft.lon}`} at={store.placeDraft} flash={store.flash} onClose={() => store.setMode("browse")} />
         ) : null}
 
         <EditMenu store={store} />

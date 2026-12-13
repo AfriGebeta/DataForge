@@ -41,4 +41,7 @@ export type SettingsData = {
   // Suggested PlaceAttribute keys offered by the Place → List/detail
   // attribute editors — see PlaceAttributeCatalogEntry above.
   placeAttributeCatalog: PlaceAttributeCatalogEntry[];
+  // Hours between automatic map-tile rebuilds (TILE_UPDATE_SYNC.md §0).
+  // 0 = automatic builds off.
+  tileBuildIntervalHours: number;
 };

@@ -23,7 +23,7 @@ import type { Bounds, LatLon } from "./lib/location";
 import type { OsmChangeset, OsmMapData, OsmNote } from "./types";
 import type L from "leaflet";
 
-export type EditorMode = "browse" | "select" | "drawPoint" | "drawLine" | "drawArea" | "addNote";
+export type EditorMode = "browse" | "select" | "drawPoint" | "drawLine" | "drawArea" | "addNote" | "addPlace";
 
 export interface SelectionEntry {
   type: EntityType;
@@ -130,6 +130,8 @@ export function useEditorStore() {
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   // Where the user clicked in Add-note mode, before the note is saved.
   const [noteDraft, setNoteDraft] = useState<{ lat: number; lon: number } | null>(null);
+  // Add-place mode: where the user clicked; the dialog sends it to Forge (not OSM).
+  const [placeDraft, setPlaceDraft] = useState<{ lat: number; lon: number } | null>(null);
   // Auto-trace: the box the user dragged, whether we're waiting for that drag,
   // and the traced lines awaiting accept/discard.
   const tasks = useEditTasks();
@@ -270,6 +272,7 @@ export function useEditorStore() {
     setModeState(next);
     if (next !== "drawLine") setContinueTarget(null);
     if (next !== "addNote") setNoteDraft(null);
+    if (next !== "addPlace") setPlaceDraft(null);
     if (next !== "select") {
       setSelection([]);
       setMenuAnchor(null);
@@ -702,6 +705,8 @@ export function useEditorStore() {
     selectedNoteId,
     noteDraft,
     setNoteDraft,
+    placeDraft,
+    setPlaceDraft,
     pendingSelectRef,
     dataVisible,
     setDataVisible,
