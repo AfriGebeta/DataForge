@@ -9,7 +9,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, History, MapPin, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, EyeOff, History, MapPin, RotateCcw, Trash2, X } from "lucide-react";
 import { fetchCurrentAdmin } from "@/features/verification/verification-queue/api";
 import { formatMapParam } from "../lib/location";
 import {
@@ -43,6 +43,7 @@ const RESULT_LABEL: Record<Exclude<CandidateResult, "">, string> = {
   gone: "not deleted: already gone",
   in_relation: "not deleted: part of a relation",
   failed: "not deleted: error",
+  left_out: "left out of the map tiles",
 };
 
 const STATUS_LABEL: Record<CandidateStatus, string> = {
@@ -79,7 +80,13 @@ function Card({ c, run, canReview, selected, busy, onSelect, onReview }: {
           {c.score}
         </span>
         <span className="font-medium">{c.reason === "roundabout" ? "Inside a roundabout" : "On a main road"}</span>
-        <span className="text-[color:var(--text-muted)]" title="The building's way in the map editor, and its version when scanned">way {c.osmWayId} v{c.osmVersion}</span>
+        {c.osmWayId ? (
+          <span className="text-[color:var(--text-muted)]" title="The building's way in the map editor, and its version when scanned">way {c.osmWayId} v{c.osmVersion}</span>
+        ) : (
+          <span className="text-[color:var(--text-muted)]" title="From the merged building data the map tiles are built from (Google, Microsoft, OSM); not in the map editor">
+            tile data{c.details.heightM ? ` · ${c.details.heightM} m high` : ""}
+          </span>
+        )}
         <span className="ml-auto text-[color:var(--text-muted)]">#{c.id}</span>
       </div>
       {c.hasImages ? (
@@ -107,7 +114,7 @@ function Card({ c, run, canReview, selected, busy, onSelect, onReview }: {
         </div>
       ) : null}
       {c.result ? (
-        <div className={`text-[11px] font-medium ${c.result === "deleted" ? "text-[#3cb44b]" : "text-[color:var(--orange-400)]"}`}>
+        <div className={`text-[11px] font-medium ${c.result === "deleted" || c.result === "left_out" ? "text-[#3cb44b]" : "text-[color:var(--orange-400)]"}`}>
           {RESULT_LABEL[c.result]}
           {c.changesetId ? <> · <Link className="underline" href={`/osm-editor/history?changeset=${c.changesetId}`}>changeset {c.changesetId}</Link></> : null}
         </div>
@@ -214,10 +221,12 @@ export default function BuildingCleanupPage() {
       <div>
         <h1 className="text-lg font-semibold">Building cleanup</h1>
         <p className="text-[color:var(--text-muted)]">
-          Fake building outlines in the map editor, on main roads and in roundabouts, checked against the satellite picture. A score of{" "}
+          Fake building outlines on main roads and in roundabouts, checked against the satellite picture. A score of{" "}
           {run?.autoApproveScore ?? 80} or more is approved automatically; compare the pictures of the others and choose <b>Remove</b> (it is not a
           real building) or <b>Keep</b>. When the review is done, <b>Delete in map editor</b> deletes the approved ones in a changeset, like any
-          map edit; a building someone edited after the scan is left alone.
+          map edit; a building someone edited after the scan is left alone. A <b>tile data</b> run checks the buildings the map tiles are built
+          from (Google, Microsoft, OSM) that are not in the map editor: <b>Leave out of the map</b> puts the approved ones on the list the tile
+          builds leave out.
         </p>
       </div>
       {msg ? <div className="rounded-md border border-[color:var(--border)] bg-[color:var(--surface-2)] px-3 py-2">{msg}</div> : null}
@@ -232,7 +241,8 @@ export default function BuildingCleanupPage() {
             <select className={input} style={{ width: "auto" }} value={runId ?? ""} onChange={(e) => { setRunId(Number(e.target.value)); setPage(0); setSelected(new Set()); }}>
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  Run {r.id}{r.area ? ` · ${r.area}` : ""} · {r.createdAt.slice(0, 10)}{r.status === "applied" ? " · deleted in map editor" : ""}
+                  Run {r.id}{r.source === "merged" ? " · tile data" : ""}{r.area ? ` · ${r.area}` : ""} · {r.createdAt.slice(0, 10)}
+                  {r.status === "applied" ? (r.source === "merged" ? " · left out of the map" : " · deleted in map editor") : ""}
                 </option>
               ))}
             </select>
@@ -243,11 +253,13 @@ export default function BuildingCleanupPage() {
                 <span><b>{run.approved}</b> approved</span>
                 <span><b>{run.rejected}</b> kept</span>
                 {run.status === "applied" ? (
-                  <span><b>{run.deleted}</b> deleted · <b>{run.skipped}</b> not deleted</span>
+                  run.source === "merged"
+                    ? <span><b>{run.leftOut}</b> left out of the map</span>
+                    : <span><b>{run.deleted}</b> deleted · <b>{run.skipped}</b> not deleted</span>
                 ) : null}
                 <span className="text-[color:var(--text-muted)]">
                   {run.status === "applied"
-                    ? `deleted in the map editor ${run.appliedAt?.slice(0, 10) ?? ""}${run.appliedByName ? ` by ${run.appliedByName}` : ""}`
+                    ? `${run.source === "merged" ? "left out of the map" : "deleted in the map editor"} ${run.appliedAt?.slice(0, 10) ?? ""}${run.appliedByName ? ` by ${run.appliedByName}` : ""}`
                     : run.status === "applying"
                       ? run.stale
                         ? `deleting stopped half way (no progress since ${run.applyingAt?.slice(11, 16) ?? "?"} UTC)`
@@ -264,7 +276,22 @@ export default function BuildingCleanupPage() {
                   </span>
                 ) : null}
                 <div className="ml-auto flex gap-1.5">
-                  {me.editor && (run.status === "review" || run.stale) ? (
+                  {me.editor && run.source === "merged" && run.status === "review" ? (
+                    <button className={primary} disabled={busy || run.autoApproved + run.approved === 0}
+                      title="Put the approved buildings on the list the map tile builds leave out. Nothing is deleted in the map editor."
+                      onClick={() => {
+                        const n = run.autoApproved + run.approved;
+                        const wait = run.pending > 0 ? `\n\n${run.pending} still wait for review; they will not be left out.` : "";
+                        if (!window.confirm(`Leave ${n} approved buildings out of the map? They go on the list the tile builds read, and disappear at the next tile build.${wait}`)) return;
+                        void act(async () => {
+                          const r = await applyRun(run.id, run.pending > 0);
+                          return `${r.leftOut} buildings are on the leave-out list; they disappear from the map at the next tile build`;
+                        });
+                      }}>
+                      <EyeOff size={12} /> Leave out of the map
+                    </button>
+                  ) : null}
+                  {me.editor && run.source !== "merged" && (run.status === "review" || run.stale) ? (
                     <button className={primary} disabled={busy || run.autoApproved + run.approved === 0}
                       title={run.stale
                         ? "The last delete stopped half way (server restart?). Carry on with the buildings it did not get to."
@@ -288,7 +315,10 @@ export default function BuildingCleanupPage() {
                   {me.admin ? (
                     <button className={btn} disabled={busy}
                       onClick={() => {
-                        if (!window.confirm(`Delete run ${run.id} with its review and pictures? This can't be undone. Buildings already deleted in the map editor stay deleted.`)) return;
+                        const after = run.source === "merged"
+                          ? "Its buildings come off the leave-out list and are back on the map at the next tile build."
+                          : "Buildings already deleted in the map editor stay deleted.";
+                        if (!window.confirm(`Delete run ${run.id} with its review and pictures? This can't be undone. ${after}`)) return;
                         void act(async () => (await deleteRun(run.id), `Deleted run ${run.id}`));
                       }}>
                       <Trash2 size={12} />
