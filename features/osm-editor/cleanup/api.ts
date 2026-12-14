@@ -5,7 +5,7 @@ const ENDPOINT = `${API_BASE_URL}/api/v1/building-cleanup`;
 
 export type CandidateStatus = "auto_approved" | "pending" | "approved" | "rejected";
 /** What applying the run did to a building ("" = not applied yet). */
-export type CandidateResult = "" | "deleted" | "changed" | "gone" | "in_relation" | "failed";
+export type CandidateResult = "" | "deleted" | "changed" | "gone" | "in_relation" | "failed" | "left_out";
 
 export interface CleanupRun {
   id: number;
@@ -16,6 +16,10 @@ export interface CleanupRun {
   maxLon: number;
   autoApproveScore: number;
   note: string;
+  /** editor: the buildings are map editor ways, deleted in a changeset. merged: they are footprints of
+   *  the merged building data the tiles are built from (not in the map editor); applying puts them on
+   *  the list the tile builds leave out. */
+  source: "editor" | "merged";
   status: "review" | "applying" | "applied";
   /** Map editor changesets the deletions went into. */
   changesetIds: number[];
@@ -32,6 +36,8 @@ export interface CleanupRun {
   approved: number;
   rejected: number;
   deleted: number;
+  /** Merged run: on the list the tile builds leave out. */
+  leftOut: number;
   /** Approved, but not deleted when applying (edited since the scan, already gone, in a relation). */
   skipped: number;
 }
@@ -40,9 +46,9 @@ export interface CleanupCandidate {
   id: number;
   runId: number;
   key: string;
-  /** The building's way in the map editor, and its version when scanned. */
-  osmWayId: number;
-  osmVersion: number;
+  /** The building's way in the map editor, and its version when scanned (null in a merged run). */
+  osmWayId: number | null;
+  osmVersion: number | null;
   reason: "on_road" | "roundabout";
   score: number;
   details: {
@@ -53,6 +59,8 @@ export interface CleanupCandidate {
     tags?: Record<string, string>;
     /** Tags (name, address, amenity, ...) that show someone mapped it on purpose. */
     mappedOnPurpose?: string[];
+    /** Merged run: the building's height in the data, metres. */
+    heightM?: number;
   };
   lat: number;
   lon: number;
