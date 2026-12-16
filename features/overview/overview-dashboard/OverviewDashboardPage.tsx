@@ -26,6 +26,7 @@ import {
   Users,
   Waves,
   Zap,
+  MapPinned,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +38,7 @@ import {
 import { GlassCard } from "@/features/shared/GlassCard";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
+import { fetchMissingOsmTags, type MissingOsmTags } from "@/features/category/osm-tags/api";
 import { fetchOverviewDashboard } from "./api";
 import type { DashboardResponse } from "./types";
 
@@ -187,8 +189,23 @@ function buildCompletenessKpis(
   onMissingCategoryClick: () => void,
   onMissingCoordinatesClick: () => void,
   onNeedingRefreshClick: () => void,
+  missingOsm: MissingOsmTags | null,
+  onMissingOsmClick: () => void,
 ): Kpi[] {
   return [
+    {
+      label: "Missing OSM Category",
+      value: missingOsm?.total ?? 0,
+      icon: MapPinned,
+      tone: missingOsm?.total ? "danger" : "success",
+      delta: !missingOsm
+        ? "Not loaded"
+        : missingOsm.total
+          ? `${missingOsm.places.toLocaleString()} places drawn as plain points`
+          : "All categories tagged",
+      deltaTone: missingOsm?.total ? "danger" : "success",
+      onClick: onMissingOsmClick,
+    },
     {
       label: "Missing Category",
       value: d.places_missing_category,
@@ -540,8 +557,14 @@ export default function OverviewDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [lastSync, setLastSync] = useState<string>("");
 
+  const [missingOsm, setMissingOsm] = useState<MissingOsmTags | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
+    // Separate and non-fatal: the dashboard still loads if this one fails.
+    void fetchMissingOsmTags("", 1, 0)
+      .then(setMissingOsm)
+      .catch(() => setMissingOsm(null));
     const res = await fetchOverviewDashboard();
     setData(res);
     setLastSync(new Date().toLocaleTimeString());
@@ -558,6 +581,8 @@ export default function OverviewDashboardPage() {
     () => router.push("/place/list?missingCategory=true"),
     () => router.push("/place/list?missingCoordinates=true"),
     () => router.push("/place/list?stale=true"),
+    missingOsm,
+    () => router.push("/category/osm-tags"),
   );
   const secondaryKpis = buildSecondaryKpis(data);
   const footerKpis = buildFooterKpis(data);
@@ -645,7 +670,7 @@ export default function OverviewDashboardPage() {
           <SectionEyebrow label="Unfinished Places" hint="click to fix" />
           <KpiStrip
             kpis={completenessKpis}
-            gridClass="grid-cols-1 sm:grid-cols-3"
+            gridClass="grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
             size="md"
           />
         </motion.section>

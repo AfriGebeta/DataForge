@@ -1,3 +1,4 @@
+import { pageConfig as OsmTagsConfig } from "./osm-tags/config";
 import { pageConfig as MappingsConfig } from "./mappings/config";
 import { pageConfig as OsmImportConfig } from "./osm-import/config";
 import { pageConfig as CategoryStructureConfig } from "./categories/sections/category-structure/config";
@@ -8,4 +9,5 @@ export const pageTitles = {
   [NewCategoryConfig.path]: NewCategoryConfig.title,
   [OsmImportConfig.path]: OsmImportConfig.title,
   [MappingsConfig.path]: MappingsConfig.title,
+  [OsmTagsConfig.path]: OsmTagsConfig.title,
 } as const;
