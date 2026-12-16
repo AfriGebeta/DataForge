@@ -1,3 +1,4 @@
+import { pageConfig as MappingsConfig } from "./mappings/config";
 import { pageConfig as OsmImportConfig } from "./osm-import/config";
 import { categoryConfig } from "./config";
 import { pageConfig as CategoryStructureConfig } from "./categories/sections/category-structure/config";
@@ -8,6 +9,7 @@ const items = [
   CategoryStructureConfig,
   NewCategoryConfig,
   OsmImportConfig,
+  MappingsConfig,
 ];
 
 export const navGroup: FeatureNavGroup = {

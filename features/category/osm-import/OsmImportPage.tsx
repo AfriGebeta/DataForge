@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { Progress } from "@/components/ui/progress";
 import { GlassCard } from "@/features/shared/GlassCard";
 import {
   cancelOsmImport,
@@ -41,7 +42,7 @@ export default function OsmImportPage() {
   const running = !!status?.running;
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => void load(), 5_000);
+    const timer = setInterval(() => void load(), 2_000);
     return () => clearInterval(timer);
   }, [running, load]);
 
@@ -142,10 +143,17 @@ export default function OsmImportPage() {
             ) : null}
           </div>
           {job ? (
-            <div>
-              Last run: {job.status.toLowerCase()} · {job.processed_records}/{job.total_records} processed ·{" "}
-              {job.committed_records} saved · {job.failed_records} failed
-              {Object.entries(job.decision_counts).map(([k, v]) => ` · ${k.toLowerCase()} ${v}`)}
+            <div style={{ display: "grid", gap: 6 }}>
+              <div>
+                {running ? "Running" : job.status === "RUNNING" ? "Interrupted (the server restarted)" : `Last run ${job.status.toLowerCase()}`}
+                {" · "}
+                {job.processed_records} / {job.total_records} processed
+                {running ? ` · ${status?.processing ?? 0} processing now` : ""}
+                {" · "}
+                {job.committed_records} saved · {job.failed_records} failed
+                {Object.entries(job.decision_counts).map(([k, v]) => ` · ${k.toLowerCase()} ${v}`)}
+              </div>
+              <Progress value={job.total_records ? Math.round((job.processed_records / job.total_records) * 100) : 0} />
             </div>
           ) : null}
         </div>

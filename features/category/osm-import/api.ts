@@ -11,6 +11,8 @@ export type OsmImportStatus = {
   duplicateCheckOk: boolean;
   duplicateCheckError?: string;
   running: boolean;
+  /** Records being worked on right now. */
+  processing: number;
   job?: {
     id: string;
     status: string;
