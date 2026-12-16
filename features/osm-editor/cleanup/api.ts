@@ -70,6 +70,18 @@ export interface CleanupCandidate {
   hasImages: boolean;
   reviewedByName: string | null;
   reviewedAt: string | null;
+  /** The reviewer this building was given to (null: anyone may review it). */
+  assignedToId: string | null;
+  assignedToName: string | null;
+}
+
+/** How far one reviewer is in a run (workerId null: buildings not given to anyone). */
+export interface PersonProgress {
+  workerId: string | null;
+  workerName: string | null;
+  pending: number;
+  approved: number;
+  rejected: number;
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -92,17 +104,18 @@ export async function listRuns(): Promise<CleanupRun[]> {
 
 export async function listCandidates(
   runId: number,
-  q: { status?: CandidateStatus[]; reason?: string; result?: string; sort?: string; limit: number; offset: number },
+  q: { status?: CandidateStatus[]; reason?: string; result?: string; assigned?: string; sort?: string; limit: number; offset: number },
 ): Promise<{ items: CleanupCandidate[]; total: number }> {
   const p = new URLSearchParams({ limit: String(q.limit), offset: String(q.offset) });
   if (q.status?.length) p.set("status", q.status.join(","));
   if (q.reason) p.set("reason", q.reason);
   if (q.result) p.set("result", q.result);
+  if (q.assigned) p.set("assigned", q.assigned);
   if (q.sort) p.set("sort", q.sort);
   return json(await apiFetch(`${ENDPOINT}/runs/${runId}/candidates?${p}`));
 }
 
-export async function reviewCandidates(runId: number, ids: number[], status: "approved" | "rejected" | "pending"): Promise<{ updated: number }> {
+export async function reviewCandidates(runId: number, ids: number[], status: "approved" | "rejected" | "pending"): Promise<{ updated: number; notYours?: number }> {
   return json(
     await apiFetch(`${ENDPOINT}/runs/${runId}/review`, {
       method: "POST",
@@ -119,6 +132,32 @@ export async function reviewCandidates(runId: number, ids: number[], status: "ap
  */
 export async function applyRun(runId: number, force = false): Promise<CleanupRun> {
   return json(await apiFetch(`${ENDPOINT}/runs/${runId}/apply${force ? "?force=true" : ""}`, { method: "POST" }));
+}
+
+/** Divide the buildings waiting for review equally between people, each a compact area (admin). */
+export async function assignRun(runId: number, workerIds: string[], onlyUnassigned: boolean): Promise<{ total: number; perWorker: Record<string, number> }> {
+  return json(
+    await apiFetch(`${ENDPOINT}/runs/${runId}/assign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workerIds, onlyUnassigned }),
+    }),
+  );
+}
+
+/** Take back the buildings still waiting for review (everyone's, or one person's), so anyone may review them (admin). */
+export async function unassignRun(runId: number, workerId = ""): Promise<{ unassigned: number }> {
+  return json(
+    await apiFetch(`${ENDPOINT}/runs/${runId}/unassign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workerId }),
+    }),
+  );
+}
+
+export async function runPeople(runId: number): Promise<PersonProgress[]> {
+  return json(await apiFetch(`${ENDPOINT}/runs/${runId}/people`));
 }
 
 export async function deleteRun(runId: number): Promise<void> {
