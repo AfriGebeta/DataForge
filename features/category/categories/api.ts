@@ -434,3 +434,23 @@ export async function mergeCategories(
     movedChildren: response.movedChildren,
   };
 }
+
+export type LoadMappingsResult = {
+  categoriesCreated: number;
+  aliasesSaved: number;
+  osmAliasesSaved: number;
+  osmWithoutTarget: number;
+  rowsSkipped: number;
+  conflicts: number;
+  applied: boolean;
+};
+
+/**
+ * POST /api/v1/categories/load-aliases (ADMIN only). Without `apply` it is a dry run that
+ * reports what would change and saves nothing.
+ */
+export async function loadCategoryMappings(apply: boolean): Promise<LoadMappingsResult> {
+  return requestJson<LoadMappingsResult>(`/load-aliases${apply ? "?apply=true" : ""}`, {
+    method: "POST",
+  });
+}

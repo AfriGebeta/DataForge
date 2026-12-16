@@ -21,6 +21,7 @@ import type {
   CategoryLanguage,
 } from "../../types";
 import CategoryStructureSection from "./CategoryStructureSection";
+import LoadMappingsButton from "./LoadMappingsButton";
 import ActionModals from "../action-modals/ActionModals";
 import { GlassCard } from "@/features/shared/GlassCard";
 
@@ -365,10 +366,19 @@ function CategoryStructurePageInner() {
             <span className="mono">GET /api/v1/categories</span>.
           </p>
         </div>
-        <button type="button" className="btn sm" onClick={() => void load()}>
-          <i className="ti ti-refresh" />
-          Refresh
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <LoadMappingsButton
+            onDone={(message) => {
+              setFeedback(message);
+              void load();
+            }}
+            onError={setError}
+          />
+          <button type="button" className="btn sm" onClick={() => void load()}>
+            <i className="ti ti-refresh" />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {needsReviewCount > 0 ? (
