@@ -9,6 +9,8 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { deleteTaskImage, listTaskImages, taskImageUrl, uploadTaskImage, type EditTask, type TaskImage, type TaskStatus } from "../tasks/api";
 import { loadAround } from "../navigate";
+import { AREA_MAX_Z } from "../TasksLayer";
+import { tileBounds } from "../lib/location";
 import { tagsToText, textToTags, type AssignedFilter } from "../lib/tasks";
 import type { EditorStore } from "../useEditorStore";
 import PanelShell from "./PanelShell";
@@ -184,6 +186,12 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
 
   function show(task: EditTask) {
     const map = store.mapRef.current;
+    if (task.z <= AREA_MAX_Z) {
+      // An area task: show the whole tile (it is outlined on the map), roads load as you pan.
+      const b = tileBounds({ z: task.z, x: task.x, y: task.y });
+      map?.fitBounds([[b.minLat, b.minLon], [b.maxLat, b.maxLon]], { padding: [30, 30], animate: false });
+      return;
+    }
     map?.setView([task.lat, task.lon], Math.max(map.getZoom(), 19));
     // Load the roads there too, but never over unsaved edits (a load replaces the working data).
     if (store.autoLoad && !store.hasUnsavedChanges) loadAround(store, task.lat, task.lon, 18);

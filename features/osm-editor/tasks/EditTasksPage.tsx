@@ -11,7 +11,7 @@ import { MapPin } from "lucide-react";
 import { fetchUsers } from "@/features/system/users/api";
 import type { AdminUser } from "@/features/system/users/types";
 import { fetchCurrentAdmin } from "@/features/verification/verification-queue/api";
-import { formatMapParam } from "../lib/location";
+import { formatMapParam, latLonToTile } from "../lib/location";
 import { tagsToText, textToTags } from "../lib/tasks";
 import {
   createTasks, createTaskType, deleteTask, deleteTaskImage, deleteTaskType, fetchTaskSummary, listTaskImages, listTasks, listTaskTypes,
@@ -99,7 +99,7 @@ function TypeRow({ t, busy, onSave, onDelete }: { t: TaskType; busy: boolean; on
 }
 
 const nameOf = (u: AdminUser) => u.fullName || u.email;
-const editorHref = (t: EditTask) => `/osm-editor?panel=tasks&task=${t.id}#map=${formatMapParam(19, t.lat, t.lon)}`;
+const editorHref = (t: EditTask) => `/osm-editor?panel=tasks&task=${t.id}#map=${formatMapParam(t.z <= 18 ? 16 : 19, t.lat, t.lon)}`;
 
 export default function EditTasksPage() {
   const [me, setMe] = useState<{ id?: string; admin: boolean } | null>(null);
@@ -126,6 +126,17 @@ export default function EditTasksPage() {
   const [typeNeedsImage, setTypeNeedsImage] = useState(false);
   const [openPhotos, setOpenPhotos] = useState<Set<number>>(new Set());
   const [pasted, setPasted] = useState("");
+  // Tile generator: every z/x/y tile that touches a box (Addis Ababa by default).
+  const [gen, setGen] = useState({ z: "14", minLat: "8.83", minLon: "38.64", maxLat: "9.12", maxLon: "38.93" });
+  const generateTiles = () => {
+    const z = Number(gen.z), a = latLonToTile(Number(gen.maxLat), Number(gen.minLon), z), b = latLonToTile(Number(gen.minLat), Number(gen.maxLon), z);
+    if (![gen.z, gen.minLat, gen.minLon, gen.maxLat, gen.maxLon].every((v) => v.trim() !== "" && Number.isFinite(Number(v))) || z < 1 || z > 18) return setMsg("Zoom must be 1-18 and the box needs four numbers.");
+    const lines: string[] = [];
+    for (let y = a.y; y <= b.y; y++) for (let x = a.x; x <= b.x; x++) lines.push(`${z},${x},${y}`);
+    if (lines.length > 20000) return setMsg(`${lines.length} tiles is too many (max 20,000) — use a higher zoom number less or a smaller box.`);
+    setPasted(lines.join("\n"));
+    setMsg(`${lines.length} tiles at z${z}. Pick the type, then add.`);
+  };
 
   useEffect(() => {
     void fetchCurrentAdmin()
@@ -274,6 +285,17 @@ export default function EditTasksPage() {
               <select className={input} value={newType} onChange={(e) => setNewType(e.target.value)}>
                 {typeList.map((t) => <option key={t.id} value={t.id}>{t.label}{t.requiresImage ? " (photo)" : ""}</option>)}
               </select>
+            </div>
+            <div className="flex flex-wrap items-end gap-2 rounded-md border border-[color:var(--border)] p-2">
+              <span className="font-semibold">Make tiles:</span>
+              {(["z", "minLat", "minLon", "maxLat", "maxLon"] as const).map((k) => (
+                <label key={k} className="flex flex-col text-[color:var(--text-muted)]">
+                  {k === "z" ? "zoom" : k}
+                  <input className={input + " w-24"} value={gen[k]} onChange={(e) => setGen({ ...gen, [k]: e.target.value })} />
+                </label>
+              ))}
+              <button className={primary} type="button" onClick={generateTiles}>Fill list</button>
+              <span className="text-[color:var(--text-muted)]">z14 ≈ 2.4 km, z15 ≈ 1.2 km. Tasks at z18 or coarser show their tile outline in the map editor.</span>
             </div>
             <textarea
               className={input + " h-32 font-mono"}
