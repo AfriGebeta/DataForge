@@ -20,7 +20,7 @@ import type { BBox } from "rbush";
 import * as geo from "./geo";
 import * as actions from "./actions";
 import { normalizeEthiopianPhone, normalizeUrl, openingHoursProblem } from "./fields";
-import { orthogonalizeWay, unsquareCornerCount, closeMergeGap, MERGE_FIXME_PREFIX } from "./operations";
+import { orthogonalizeWay, unsquareCornerCount, closeMergeGap, clearMergeNote, dropMergeGapNote, MERGE_FIXME_PREFIX } from "./operations";
 import { isClosedWay } from "./geometryRoles";
 import { findStackedWays } from "./stackedWays";
 
@@ -308,7 +308,7 @@ export function validateGraph(graph: Graph, scope: Scope, base?: Graph): Validat
     // Forced merge leftovers: the whole way is flagged, and each bridged
     // gap (a long segment) gets its own pin at its midpoint.
     if (way.tags.fixme?.startsWith(MERGE_FIXME_PREFIX)) {
-      push({ rule: "merged_roads", severity: "error", message: way.tags.fixme, entity: ref, entities: [ref], location: loc });
+      push({ rule: "merged_roads", severity: "error", message: way.tags.fixme, entity: ref, entities: [ref], location: loc, fixes: [{ label: "I've checked it — remove this note", apply: (g) => clearMergeNote(g, way.id) }] });
       const fixme = way.tags.fixme;
       const bridged = new Set([...fixme.matchAll(/\[(-?\d+)>(-?\d+)\]/g)].map((m) => `${m[1]}>${m[2]}`));
       const expected = Number(fixme.match(/(\d+) gaps? bridged/)?.[1] ?? 0);
@@ -325,7 +325,7 @@ export function validateGraph(graph: Graph, scope: Scope, base?: Graph): Validat
         if (!a || !b) continue;
         const d = geo.meters(a.lat, a.lon, b.lat, b.lon);
         push(
-          { rule: "merged_gap", severity: "error", message: `Gap of ${Math.round(d)} m bridged by merge — connect it properly or split the road here.`, entity: ref, entities: [ref], location: { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 }, segment: [[a.lat, a.lon], [b.lat, b.lon]], fixes: [{ label: "Slide the start part to meet the end part", apply: (g) => closeMergeGap(g, way.id, a.id, b.id, true) }, { label: "Slide the end part to meet the start part", apply: (g) => closeMergeGap(g, way.id, a.id, b.id, false) }] },
+          { rule: "merged_gap", severity: "error", message: `Gap of ${Math.round(d)} m bridged by merge — connect it properly or split the road here.`, entity: ref, entities: [ref], location: { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 }, segment: [[a.lat, a.lon], [b.lat, b.lon]], fixes: [{ label: "Slide the start part to meet the end part", apply: (g) => closeMergeGap(g, way.id, a.id, b.id, true) }, { label: "Slide the end part to meet the start part", apply: (g) => closeMergeGap(g, way.id, a.id, b.id, false) }, { label: "Keep this gap — it is correct", apply: (g) => dropMergeGapNote(g, way.id, a.id, b.id) }] },
           `@${i}`,
         );
       }

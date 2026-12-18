@@ -390,7 +390,15 @@ export function closeMergeGap(graph: Graph, wayId: number, a: number, b: number,
   }
   g = moveFirst ? mergeNodes(g, nb.id, na.id) : mergeNodes(g, na.id, nb.id);
 
-  // Drop this gap from the fixme note; remove the note once nothing is left.
+  g = dropMergeGapNote(g, wayId, a, b);
+  return g;
+}
+
+// Removes one bridged gap (and only that) from the way's "Merged roads:" note; the note goes away
+// once no gap and no one-way conflict is left. Used after the gap is closed, or when the person
+// has looked at it and decided to keep it.
+export function dropMergeGapNote(graph: Graph, wayId: number, a: number, b: number): Graph {
+  let g = graph;
   const w = g.way(wayId);
   const fixme = w?.tags.fixme;
   if (w && fixme?.startsWith(MERGE_FIXME_PREFIX)) {
@@ -407,6 +415,15 @@ export function closeMergeGap(graph: Graph, wayId: number, a: number, b: number,
     }
   }
   return g;
+}
+
+// "I've checked it": removes the whole merge note (gaps and one-way conflicts).
+export function clearMergeNote(graph: Graph, wayId: number): Graph {
+  const w = graph.way(wayId);
+  if (!w || !w.tags.fixme?.startsWith(MERGE_FIXME_PREFIX)) return graph;
+  const { fixme: _drop, ...rest } = w.tags;
+  void _drop;
+  return graph.replace({ ...w, tags: rest });
 }
 
 function joinWaysDetailed(graph: Graph, wayIds: number[], force = false): { graph: Graph; stats?: { gaps: number; conflicts: number; pairs: [number, number][] }; keepId?: number } | { reason: string } {
