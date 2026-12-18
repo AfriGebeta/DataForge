@@ -44,7 +44,9 @@ export interface SummaryCount {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  const body = await res.json().catch(() => ({}));
+  // Only a failed (non-2xx) response may have an unreadable body. A cancelled request must throw
+  // (AbortError), never come back as an empty object that the page would treat as data.
+  const body = res.ok ? await res.json() : await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) || `Request failed (${res.status})`);
   return body as T;
 }

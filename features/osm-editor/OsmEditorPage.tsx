@@ -32,6 +32,7 @@ import RelationMembership from "./RelationMembership";
 import SaveReviewModal from "./SaveReviewModal";
 import SyncTileButton from "./SyncTileButton";
 import AddPlaceDialog from "./AddPlaceDialog";
+import JoinRoadTypeDialog from "./JoinRoadTypeDialog";
 import ShortcutsPanel from "./ShortcutsPanel";
 import { useEditorStore, type SelectionEntry } from "./useEditorStore";
 import type { BoundingBox, OsmTags } from "./types";
@@ -807,6 +808,7 @@ export default function OsmEditorPage() {
       {showShortcuts ? <ShortcutsPanel onClose={() => setShowShortcuts(false)} t={t} /> : null}
       {showGoTo ? <GoToDialog store={store} onClose={() => setShowGoTo(false)} /> : null}
       {showSearch ? <SearchDialog store={store} onClose={() => setShowSearch(false)} /> : null}
+      {store.joinDraft ? <JoinRoadTypeDialog store={store} onClose={() => store.setJoinDraft(null)} /> : null}
       {store.copyTagsDialogOpen ? <CopyTagsDialog store={store} onClose={() => store.setCopyTagsDialogOpen(false)} /> : null}
     </div>
   );

@@ -70,6 +70,27 @@ export interface SelectionOp {
   run: () => void;
 }
 
+// Merges the given lines into one. `highway` (when given) is set on every line first so the
+// merged road gets exactly that road type instead of "a;b".
+export function joinSelectedWays(store: EditorStore, wayIds: number[], highway?: string) {
+  let graph = store.graph;
+  if (highway) {
+    for (const id of wayIds) {
+      const w = graph.way(id);
+      if (w) graph = graph.replace({ ...w, tags: { ...w.tags, highway } });
+    }
+  }
+  const r = joinWaysForced(graph, wayIds);
+  if ("reason" in r) {
+    store.flash(r.reason);
+    return;
+  }
+  const g = r.graph;
+  store.commitGraph(g);
+  const kept = g.visibleWays().find((w) => wayIds.includes(w.id));
+  if (kept) store.select({ type: "way", id: kept.id }, false);
+}
+
 export function buildOperations(store: EditorStore): SelectionOp[] {
   const { selection, graph, changeset } = store;
   if (!changeset) return [];
@@ -191,12 +212,13 @@ export function buildOperations(store: EditorStore): SelectionOp[] {
       icon: Combine,
       enabled: true,
       run: () => {
-        const r = joinWaysForced(graph, wayIds);
-        if ("reason" in r) return;
-        const g = r.graph;
-        store.commitGraph(g);
-        const kept = g.visibleWays().find((w) => wayIds.includes(w.id));
-        if (kept) store.select({ type: "way", id: kept.id }, false);
+        // Roads of different types: ask which road type the merged road gets.
+        const types = [...new Set(wayIds.map((id) => graph.way(id)?.tags.highway).filter((h): h is string => !!h))];
+        if (types.length > 1) {
+          store.setJoinDraft({ wayIds, options: types });
+          return;
+        }
+        joinSelectedWays(store, wayIds);
       },
     });
   }

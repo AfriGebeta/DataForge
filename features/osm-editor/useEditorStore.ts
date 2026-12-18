@@ -143,6 +143,8 @@ export function useEditorStore() {
   const [tracePreview, setTracePreview] = useState<LatLon[][] | null>(null);
   const [showMinimap, setShowMinimap] = useState(false);
   const [copyTagsDialogOpen, setCopyTagsDialogOpen] = useState(false);
+  // Set when merging roads whose road types differ: the dialog asks which one to keep.
+  const [joinDraft, setJoinDraft] = useState<{ wayIds: number[]; options: string[] } | null>(null);
   const [dataVisible, setDataVisible] = useState(true);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [flashMessage, setFlashMessage] = useState<{ text: string; n: number } | null>(null);
@@ -686,6 +688,8 @@ export function useEditorStore() {
     setCopyTagsSource,
     copyTagsDialogOpen,
     setCopyTagsDialogOpen,
+    joinDraft,
+    setJoinDraft,
     showMinimap,
     setShowMinimap,
     tasks,
