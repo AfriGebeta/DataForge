@@ -8,8 +8,12 @@ import { useEffect, useRef, useState } from "react";
 import { useMap } from "react-leaflet";
 import L from "leaflet";
 import type { EditorStore } from "./useEditorStore";
+import { tileBounds } from "./lib/location";
 
 const MIN_ZOOM = 15; // below this the dots are too dense to be useful
+// A task whose tile is this coarse (or coarser) is an area to map, not a point: its tile boundary is drawn
+// and everything outside it is dimmed, so you can see where to stop. Point tasks use z17+ / z24.
+export const AREA_MAX_Z = 18;
 
 function pinIcon(color: string) {
   return L.divIcon({
@@ -39,6 +43,73 @@ export default function TasksLayer({ store }: { store: EditorStore }) {
   }, [map]);
 
   const { open, typeById, items, byId, selectedId, setSelectedId, move, setBounds } = t;
+
+  // The tile of the task you are on (selected, or the last one opened from the list / Next).
+  const areaRef = useRef<L.LayerGroup | null>(null);
+  const [outside, setOutside] = useState(false);
+  const current = t.currentId != null ? (byId.get(t.currentId) ?? t.list?.find((x) => x.id === t.currentId)) : undefined;
+  const area = current && current.z <= AREA_MAX_Z ? current : undefined;
+  useEffect(() => {
+    const g = L.layerGroup().addTo(map);
+    areaRef.current = g;
+    return () => void g.remove();
+  }, [map]);
+  useEffect(() => {
+    const g = areaRef.current;
+    if (!g) return;
+    g.clearLayers();
+    if (!open || !area) return;
+    const b = tileBounds({ z: area.z, x: area.x, y: area.y });
+    const sw: L.LatLngTuple = [b.minLat, b.minLon];
+    const ne: L.LatLngTuple = [b.maxLat, b.maxLon];
+    // Dim everything outside the tile: a huge rectangle with the tile cut out of it.
+    L.polygon(
+      [
+        [[-85, -180], [-85, 180], [85, 180], [85, -180]],
+        [sw, [b.maxLat, b.minLon], ne, [b.minLat, b.maxLon]],
+      ],
+      { stroke: false, fillColor: "#000", fillOpacity: 0.35, interactive: false },
+    ).addTo(g);
+    L.rectangle([sw, ne], { color: "#ff2d55", weight: 3, dashArray: "10 6", fill: false, interactive: false }).addTo(g);
+    L.marker([b.maxLat, b.minLon], {
+      interactive: false,
+      icon: L.divIcon({
+        className: "",
+        iconSize: [0, 0],
+        html: `<div style="transform:translate(6px,6px);white-space:nowrap;background:#ff2d55;color:#fff;font:600 11px system-ui;padding:2px 6px;border-radius:4px">Tile ${area.z}/${area.x}/${area.y} — stay inside</div>`,
+      }),
+    }).addTo(g);
+  }, [map, open, area?.id, area?.z, area?.x, area?.y]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Warn when the middle of the screen leaves the tile.
+  useEffect(() => {
+    if (!open || !area) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setOutside(false);
+      return;
+    }
+    const b = tileBounds({ z: area.z, x: area.x, y: area.y });
+    const check = () => {
+      const c = map.getCenter();
+      setOutside(c.lat < b.minLat || c.lat > b.maxLat || c.lng < b.minLon || c.lng > b.maxLon);
+    };
+    check();
+    map.on("move", check);
+    return () => void map.off("move", check);
+  }, [map, open, area?.id, area?.z, area?.x, area?.y]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!outside) return;
+    const c = new (L.Control.extend({
+      onAdd() {
+        const d = L.DomUtil.create("div");
+        d.style.cssText = "background:#ff2d55;color:#fff;font:600 12px system-ui;padding:6px 10px;border-radius:6px;margin-top:10px";
+        d.textContent = "You are outside your tile";
+        return d;
+      },
+    }))({ position: "topright" });
+    c.addTo(map);
+    return () => void c.remove();
+  }, [map, outside]);
 
   // Tell the store what's in view so it can load those rows from the table (zoomed out = nothing).
   useEffect(() => {
