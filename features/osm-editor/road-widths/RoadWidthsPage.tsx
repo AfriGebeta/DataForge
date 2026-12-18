@@ -9,10 +9,14 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type L from "leaflet";
+import { fetchUsers } from "@/features/system/users/api";
+import type { AdminUser } from "@/features/system/users/types";
+import { fetchCurrentAdmin } from "@/features/verification/verification-queue/api";
 import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
+import { formatMapParam } from "../lib/location";
 import {
-  downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, verifyMany,
-  type RoadPiece, type RoadStatus, type SummaryCount,
+  assignRoads, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads, verifyMany,
+  type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
 } from "./api";
 
 const RoadWidthsMap = dynamic(() => import("./RoadWidthsMap"), {
@@ -41,6 +45,18 @@ const STATUSES = [
   { id: "corrected", label: "Corrected", color: "#a855f7" },
 ];
 
+const nameOf = (u: AdminUser) => u.fullName || u.email;
+
+/** Link that opens the map editor on a spot and loads the roads there. */
+function editorHref(lat: number, lon: number, zoom = 18) {
+  return `/osm-editor?load=1#map=${formatMapParam(zoom, lat, lon)}`;
+}
+
+function middle(coords: [number, number][]): { lat: number; lon: number } {
+  const c = coords[Math.floor(coords.length / 2)] ?? [0, 0];
+  return { lat: c[1], lon: c[0] };
+}
+
 function toggle(list: string[], v: string) {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
@@ -53,6 +69,16 @@ export default function RoadWidthsPage() {
   const [sources, setSources] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [highways, setHighways] = useState<string[]>([]);
+  const [me, setMe] = useState<{ id?: string; admin: boolean } | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [work, setWork] = useState<WorkRow[]>([]);
+  const [assigned, setAssigned] = useState("");
+  const [workers, setWorkers] = useState<string[]>([]);
+  const [onlyUnassigned, setOnlyUnassigned] = useState(true);
+  const [onlyOnScreen, setOnlyOnScreen] = useState(false);
+  const [poolSize, setPoolSize] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [qDebounced, setQDebounced] = useState("");
   const [view, setView] = useState<{ bbox: [number, number, number, number]; zoom: number } | null>(null);
@@ -66,6 +92,7 @@ export default function RoadWidthsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  const [reload, setReload] = useState(0);
 
   const selected = useMemo(() => roads.find((r) => r.id === selectedId) ?? null, [roads, selectedId]);
 
@@ -74,10 +101,28 @@ export default function RoadWidthsPage() {
       .then((s) => {
         setCounts(s.counts ?? []);
         setHighwayOptions(s.highways ?? []);
+        setWork(s.work ?? []);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load summary"));
   }, []);
   useEffect(refreshSummary, [refreshSummary]);
+
+  useEffect(() => {
+    void fetchCurrentAdmin()
+      .then((m) => {
+        const admin = m?.permissionLevel === "ADMIN";
+        setMe({ id: m?.adminId, admin });
+        // People who are not admins start on their own section.
+        if (!admin && m?.adminId) setAssigned("me");
+      })
+      .catch(() => setMe({ admin: false }));
+  }, []);
+  useEffect(() => {
+    if (!me?.admin) return;
+    void fetchUsers({ pageSize: 100 })
+      .then((r) => setUsers(r.data.filter((u) => u.isActive && (u.role === "ADMIN" || u.role === "DATA_VALIDATOR" || u.role === "DATA_EDITOR"))))
+      .catch(() => {});
+  }, [me?.admin]);
 
   useEffect(() => {
     const t = setTimeout(() => setQDebounced(q.trim()), 350);
@@ -89,15 +134,18 @@ export default function RoadWidthsPage() {
   }, []);
 
   // A name search ignores the map view and jumps to the results.
-  const searching = qDebounced !== "";
+  // Someone's own section is shown whole, wherever it is, and the map flies to it.
+  const mySection = assigned !== "" && assigned !== "unassigned";
+  const searching = qDebounced !== "" || mySection;
   const viewKey = view ? view.bbox.map((n) => n.toFixed(5)).join(",") : "";
   useEffect(() => {
+    if (!me) return;
     if (!view && !searching) return;
     abort.current?.abort();
     const ac = new AbortController();
     abort.current = ac;
     setLoading(true);
-    listRoads({ bbox: searching ? undefined : view?.bbox, sources, statuses, highways, q: qDebounced, limit: MAX_LOADED }, ac.signal)
+    listRoads({ bbox: searching ? undefined : view?.bbox, sources, statuses, highways, q: qDebounced, assigned, limit: MAX_LOADED }, ac.signal)
       .then((r) => {
         if (ac.signal.aborted) return;
         setRoads(r.data ?? []);
@@ -111,7 +159,7 @@ export default function RoadWidthsPage() {
       .finally(() => setLoading(false));
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewKey, searching, sources, statuses, highways, qDebounced]);
+  }, [viewKey, searching, sources, statuses, highways, qDebounced, assigned, me, reload]);
 
   function patchLocal(p: RoadPiece, whole: number) {
     setRoads((rs) => rs.map((r) => (r.id === p.id ? p : whole && p.osmWayId && r.osmWayId === p.osmWayId ? { ...r, widthM: p.widthM, lanes: p.lanes, status: p.status, note: p.note } : r)));
@@ -127,6 +175,61 @@ export default function RoadWidthsPage() {
     };
   }, [counts]);
 
+  // What "hand out" would cover: the filters on the left, optionally only the part of the map on screen.
+  const selection = useMemo<Selection>(
+    () => ({ source: sources, status: statuses, highway: highways, q: qDebounced || undefined, bbox: onlyOnScreen ? view?.bbox : undefined }),
+    [sources, statuses, highways, qDebounced, onlyOnScreen, view],
+  );
+  const hasScope = sources.length + statuses.length + highways.length > 0 || !!qDebounced || (onlyOnScreen && !!view);
+  useEffect(() => {
+    if (!me?.admin || !hasScope) {
+      setPoolSize(null);
+      return;
+    }
+    const ac = new AbortController();
+    const t = setTimeout(() => {
+      listRoads({ bbox: selection.bbox, sources, statuses, highways, q: qDebounced, assigned: onlyUnassigned ? "unassigned" : "", limit: 1 }, ac.signal)
+        .then((r) => setPoolSize(r.total ?? 0))
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [me?.admin, hasScope, selection, sources, statuses, highways, qDebounced, onlyUnassigned]);
+
+  async function handOut() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await assignRoads(selection, workers, onlyUnassigned);
+      setMsg(`Handed out ${r.total.toLocaleString()} pieces to ${Object.keys(r.perWorker).length} people`);
+      refreshSummary();
+      setReload((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not hand out the roads");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function takeBack() {
+    if (!window.confirm("Take the matching pieces back from whoever has them? Their corrections stay.")) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await unassignRoads(selection);
+      setMsg(`Took back ${r.unassigned.toLocaleString()} pieces`);
+      refreshSummary();
+      setReload((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not take them back");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const mine = work.find((w) => w.workerId === me?.id);
   const visibleUnreviewedWithValue = roads.filter((r) => r.status === "unreviewed" && r.widthM != null);
 
   async function verifyVisible() {
@@ -205,6 +308,80 @@ export default function RoadWidthsPage() {
           <p className="text-[11px] text-[color:var(--text-muted)]">Filters change what is drawn. Line colour: green measured, amber estimated, grey no value, blue verified, purple corrected. Thicker = wider.</p>
         </section>
 
+        <section className="flex flex-col gap-2 rounded-lg border border-[color:var(--border)] p-3">
+          <div className="text-[12px] font-semibold text-[color:var(--text-primary)]">Whose roads</div>
+          <select className={input} value={assigned} onChange={(e) => setAssigned(e.target.value)}>
+            <option value="">Everyone&apos;s</option>
+            {me?.id ? <option value="me">My section</option> : null}
+            <option value="unassigned">Not handed out yet</option>
+            {me?.admin ? users.filter((u) => u.id !== me.id).map((u) => <option key={u.id} value={u.id}>{nameOf(u)}</option>) : null}
+          </select>
+          {mine ? (
+            <div className="text-[11px] text-[color:var(--text-secondary)]">
+              My section: <b>{mine.done.toLocaleString()}</b> of <b>{mine.total.toLocaleString()}</b> done
+              <div className="mt-1 h-1.5 overflow-hidden rounded bg-[color:var(--surface-3)]">
+                <div className="h-full bg-[color:var(--orange-400)]" style={{ width: `${Math.round((mine.done / Math.max(1, mine.total)) * 100)}%` }} />
+              </div>
+            </div>
+          ) : (
+            <div className="text-[11px] text-[color:var(--text-muted)]">Nothing has been handed out to you yet.</div>
+          )}
+          {view ? (
+            <a className={btn} href={editorHref((view.bbox[1] + view.bbox[3]) / 2, (view.bbox[0] + view.bbox[2]) / 2, Math.min(18, Math.max(16, view.zoom)))}>
+              Edit this area in the map editor
+            </a>
+          ) : null}
+        </section>
+
+        {me?.admin ? (
+          <details className="rounded-lg border border-[color:var(--border)] p-3">
+            <summary className="cursor-pointer text-[12px] font-semibold text-[color:var(--text-primary)]">Hand out work (admin)</summary>
+            <div className="mt-3 flex flex-col gap-2 text-[12px]">
+              <div className="text-[color:var(--text-muted)]">
+                Pick a filter above (for example “No value” or “Estimated”), then pick people. The pieces are cut into west→east strips so each person gets one compact area.
+              </div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {users.map((u) => (
+                  <label key={u.id} className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={workers.includes(u.id)} onChange={() => setWorkers(toggle(workers, u.id))} />
+                    {nameOf(u)}
+                  </label>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={onlyUnassigned} onChange={() => setOnlyUnassigned(!onlyUnassigned)} />
+                Keep what is already handed out
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={onlyOnScreen} onChange={() => setOnlyOnScreen(!onlyOnScreen)} />
+                Only the area on screen
+              </label>
+              <div className="text-[color:var(--text-muted)]">
+                {!hasScope
+                  ? "Choose at least one filter (or “only the area on screen”)."
+                  : poolSize == null
+                    ? "Counting…"
+                    : workers.length
+                      ? `${poolSize.toLocaleString()} pieces ÷ ${workers.length} people ≈ ${Math.ceil(poolSize / workers.length).toLocaleString()} each`
+                      : `${poolSize.toLocaleString()} pieces match. Pick at least one person.`}
+              </div>
+              <div className="flex gap-2">
+                <button className={primary} disabled={busy || !hasScope || !workers.length || !poolSize} onClick={handOut}>Split evenly</button>
+                <button className={btn} disabled={busy || !hasScope} onClick={takeBack}>Take back</button>
+              </div>
+              {msg ? <div className="text-[color:var(--text-secondary)]">{msg}</div> : null}
+              <div className="grid grid-cols-1 gap-1.5">
+                {work.map((w) => (
+                  <button key={w.workerId ?? "none"} className="rounded-md border border-[color:var(--border)] px-2 py-1.5 text-left hover:bg-[color:var(--surface-2)]" onClick={() => setAssigned(w.workerId ?? "unassigned")}>
+                    <div className="font-semibold">{w.workerName ?? "Not handed out"}</div>
+                    <div className="text-[color:var(--text-muted)]">{w.done.toLocaleString()} done · {(w.total - w.done).toLocaleString()} to do</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </details>
+        ) : null}
+
         {selected ? (
           <Editor key={selected.id} piece={selected} onSaved={(p, whole) => { patchLocal(p, whole); refreshSummary(); }} onError={setError} onClose={() => setSelectedId(null)} />
         ) : (
@@ -258,6 +435,8 @@ function Editor({ piece, onSaved, onError, onClose }: { piece: RoadPiece; onSave
           <div className="text-[11px] text-[color:var(--text-muted)]">
             {piece.highway} · {piece.direction.replace("_", " ")} · {piece.id}
             {piece.osmWayId ? <> · <a className="underline" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/way/${piece.osmWayId}`}>OSM way</a></> : null}
+            {piece.assignedToName ? <> · for <b>{piece.assignedToName}</b></> : null}
+            {piece.coords.length ? <> · <a className="underline" href={editorHref(middle(piece.coords).lat, middle(piece.coords).lon, 19)}>Open in map editor</a></> : null}
           </div>
         </div>
         <button className="text-[12px] text-[color:var(--text-muted)]" onClick={onClose}>✕</button>
