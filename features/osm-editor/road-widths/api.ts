@@ -26,6 +26,8 @@ export interface RoadPiece {
   note: string;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  assignedToId: string | null;
+  assignedToName: string | null;
 }
 
 export interface RoadFilter {
@@ -34,7 +36,16 @@ export interface RoadFilter {
   statuses?: string[];
   highways?: string[];
   q?: string;
+  /** "" = anyone, "me", "unassigned", or an admin user id. */
+  assigned?: string;
   limit?: number;
+}
+
+export interface WorkRow {
+  workerId: string | null;
+  workerName: string | null;
+  total: number;
+  done: number;
 }
 
 export interface SummaryCount {
@@ -58,11 +69,12 @@ export async function listRoads(f: RoadFilter, signal?: AbortSignal) {
   if (f.statuses?.length) q.set("status", f.statuses.join(","));
   if (f.highways?.length) q.set("highway", f.highways.join(","));
   if (f.q) q.set("q", f.q);
+  if (f.assigned) q.set("assigned", f.assigned);
   return json<{ data: RoadPiece[]; total: number }>(await apiFetch(`${ENDPOINT}?${q}`, { signal }));
 }
 
 export async function fetchSummary() {
-  return json<{ counts: SummaryCount[]; highways: string[] }>(await apiFetch(`${ENDPOINT}/summary`));
+  return json<{ counts: SummaryCount[]; highways: string[]; work: WorkRow[] }>(await apiFetch(`${ENDPOINT}/summary`));
 }
 
 export interface SaveBody {
@@ -99,4 +111,25 @@ export async function downloadExport(format: "csv" | "geojson") {
   a.download = `road_widths.${format}`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/** Which pieces to hand out: the same filters as the map, optionally limited to an area. */
+export interface Selection {
+  source?: string[];
+  status?: string[];
+  highway?: string[];
+  bbox?: [number, number, number, number];
+  q?: string;
+}
+
+export async function assignRoads(sel: Selection, workerIds: string[], onlyUnassigned: boolean) {
+  return json<{ total: number; perWorker: Record<string, number> }>(
+    await apiFetch(`${ENDPOINT}/assign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sel, workerIds, onlyUnassigned }) }),
+  );
+}
+
+export async function unassignRoads(sel: Selection, workerId = "") {
+  return json<{ unassigned: number }>(
+    await apiFetch(`${ENDPOINT}/unassign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sel, workerId }) }),
+  );
 }

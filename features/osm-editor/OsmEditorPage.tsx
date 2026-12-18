@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type L from "leaflet";
-import { Crosshair, Download, MessageSquarePlus, History as HistoryIcon, Image as ImageIcon, Layers, MapPin, Minus, Pin, Plus, Redo2, Route, Ruler, Search, Square, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Crosshair, Download, Loader2, MessageSquarePlus, History as HistoryIcon, Image as ImageIcon, Layers, MapPin, Minus, Pin, Plus, Redo2, Route, Ruler, Search, Square, Trash2, Undo2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { closeChangeset, createChangeset, downloadTextFile, fetchChangesetOsmChangeXml, fetchMapData, fetchMapOsmXml, importOsmFile, listNotes } from "./api";
 import EditMenu from "./EditMenu";
@@ -16,6 +16,7 @@ import Walkthrough from "./Walkthrough";
 import { useNavigationShortcuts } from "./shortcuts";
 import AutoTracePanel from "./panels/AutoTracePanel";
 import TasksPanel from "./panels/TasksPanel";
+import StackedRoadsPanel from "./panels/StackedRoadsPanel";
 import BackgroundPanel from "./panels/BackgroundPanel";
 import LocationPanel from "./panels/LocationPanel";
 import NotesPanel from "./panels/NotesPanel";
@@ -34,6 +35,7 @@ import SyncTileButton from "./SyncTileButton";
 import AddPlaceDialog from "./AddPlaceDialog";
 import JoinRoadTypeDialog from "./JoinRoadTypeDialog";
 import ShortcutsPanel from "./ShortcutsPanel";
+import { latLonToTile, parseHash, tileBounds } from "./lib/location";
 import { useEditorStore, type SelectionEntry } from "./useEditorStore";
 import type { BoundingBox, OsmTags } from "./types";
 
@@ -161,6 +163,17 @@ export default function OsmEditorPage() {
     setOpenPanel("tasks");
     window.history.replaceState(null, "", window.location.pathname + window.location.hash);
   }, [selectTaskWhenLoaded, setTasksOpen]);
+  // Opened from a road-width section ("Open in map editor"): /osm-editor?load=1#map=…
+  // flies to the place and loads the roads there, so nothing needs clicking.
+  const { requestLoad: requestAreaLoad } = store;
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("load") !== "1") return;
+    const view = parseHash(window.location.hash);
+    window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+    if (view.lat === undefined || view.lon === undefined) return;
+    requestAreaLoad(tileBounds(latLonToTile(view.lat, view.lon, Math.max(16, Math.min(18, Math.round(view.zoom ?? 17))))));
+  }, [requestAreaLoad]);
   const togglePanel = (id: PanelId) => setOpenPanel((cur) => (cur === id ? null : id));
   const [issueScope, setIssueScope] = useState<IssueScope>("mine");
   const issues = useIssues(store, issueScope);
@@ -318,6 +331,8 @@ export default function OsmEditorPage() {
       store.setChangeset(created);
       setChangesetFormOpen(false);
       setChangesetComment("");
+      // Nothing on the map yet? Pull in what is in view so editing can start straight away.
+      if (!hasLoadedOnce && !store.belowMinZoom) void loadCurrentView();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to open a changeset.");
     } finally {
@@ -435,9 +450,9 @@ export default function OsmEditorPage() {
             </div>
           )}
 
-          <button type="button" onClick={() => void loadCurrentView()} className={secondaryButtonClass}>
-            <MapPin className="h-3.5 w-3.5" />
-            {t("toolbar.loadView")}
+          <button type="button" onClick={() => void loadCurrentView()} disabled={loading} aria-busy={loading} className={secondaryButtonClass}>
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+            {loading ? t("banner.loading") : t("toolbar.loadView")}
           </button>
 
           <button
@@ -568,6 +583,15 @@ export default function OsmEditorPage() {
           >
             Tasks
           </button>
+          <button
+            type="button"
+            onClick={() => togglePanel("stacked")}
+            className={openPanel === "stacked" ? activeToolButtonClass : secondaryButtonClass}
+            title="Find roads drawn on top of each other (duplicates) in the loaded area"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Stacked roads
+          </button>
           <button type="button" onClick={() => togglePanel("trace")} className={openPanel === "trace" ? activeToolButtonClass : secondaryButtonClass} title={t("tip.autoTrace")}>
             {t("toolbar.autoTrace")}
           </button>
@@ -649,8 +673,11 @@ export default function OsmEditorPage() {
         <OsmEditorMap store={store} registerBoundsGetter={registerBoundsGetter} loadedAreaBounds={loadedAreaBounds} />
 
         {loading ? (
-          <div className="pointer-events-none absolute right-3 top-3 z-[1000] rounded-md border border-[color:var(--border)] bg-[color:var(--surface-2)]/90 px-2.5 py-1 text-[11px] text-[color:var(--text-secondary)] backdrop-blur">
-            {t("banner.loading")}
+          <div role="status" aria-live="polite" className="pointer-events-none absolute inset-0 z-[1000] flex items-center justify-center bg-black/10">
+            <div className="flex items-center gap-3 rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-2)]/95 px-5 py-3 text-[13px] font-medium text-[color:var(--text-primary)] shadow-lg backdrop-blur">
+              <Loader2 className="h-5 w-5 animate-spin text-[color:var(--orange-400)]" />
+              {t("banner.loading")}
+            </div>
           </div>
         ) : null}
 
@@ -747,6 +774,7 @@ export default function OsmEditorPage() {
         {!noteActive && openPanel === "data" ? <MapDataPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "measure" ? <MeasurementPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "history" ? <HistoryPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
+        {!noteActive && openPanel === "stacked" ? <StackedRoadsPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "tasks" ? <TasksPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "trace" ? <AutoTracePanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "preferences" ? <PreferencesPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
