@@ -235,7 +235,7 @@ function upgradedTags(tags: Record<string, string>): Record<string, string> | nu
 
 // Deletes a way plus the nodes that only it used (untagged, in no other way
 // or relation), so the fix doesn't leave stray points behind.
-function removeWayAndOrphans(graph: Graph, wayId: number): Graph {
+export function removeWayAndOrphans(graph: Graph, wayId: number): Graph {
   const way = graph.way(wayId);
   if (!way) return graph;
   const nodeIds = [...new Set(way.nodeIds)];

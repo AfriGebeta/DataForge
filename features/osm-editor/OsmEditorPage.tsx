@@ -16,6 +16,7 @@ import Walkthrough from "./Walkthrough";
 import { useNavigationShortcuts } from "./shortcuts";
 import AutoTracePanel from "./panels/AutoTracePanel";
 import TasksPanel from "./panels/TasksPanel";
+import StackedRoadsPanel from "./panels/StackedRoadsPanel";
 import BackgroundPanel from "./panels/BackgroundPanel";
 import LocationPanel from "./panels/LocationPanel";
 import NotesPanel from "./panels/NotesPanel";
@@ -568,6 +569,15 @@ export default function OsmEditorPage() {
           >
             Tasks
           </button>
+          <button
+            type="button"
+            onClick={() => togglePanel("stacked")}
+            className={openPanel === "stacked" ? activeToolButtonClass : secondaryButtonClass}
+            title="Find roads drawn on top of each other (duplicates) in the loaded area"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Stacked roads
+          </button>
           <button type="button" onClick={() => togglePanel("trace")} className={openPanel === "trace" ? activeToolButtonClass : secondaryButtonClass} title={t("tip.autoTrace")}>
             {t("toolbar.autoTrace")}
           </button>
@@ -747,6 +757,7 @@ export default function OsmEditorPage() {
         {!noteActive && openPanel === "data" ? <MapDataPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "measure" ? <MeasurementPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "history" ? <HistoryPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
+        {!noteActive && openPanel === "stacked" ? <StackedRoadsPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "tasks" ? <TasksPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "trace" ? <AutoTracePanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "preferences" ? <PreferencesPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
