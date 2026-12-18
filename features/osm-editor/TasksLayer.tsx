@@ -1,8 +1,10 @@
 "use client";
 
 // Draws the edit tasks in view (rows of edit_task) as dots inside <MapContainer>. Click a dot to select it; the
-// selected one becomes a big draggable marker (drop it where the object really is). Built with
-// imperative Leaflet because react-leaflet bakes `interactive`/`draggable` in at construction.
+// selected one becomes a big draggable marker (drop it where the object really is). A task with an outline
+// (building tasks) also shows that outline: faint for all of them from zoom 17, bold for the selected one;
+// those "fix" tasks are not dragged — the mapper edits the building itself. Built with imperative Leaflet
+// because react-leaflet bakes `interactive`/`draggable` in at construction.
 
 import { useEffect, useRef, useState } from "react";
 import { useMap } from "react-leaflet";
@@ -10,13 +12,16 @@ import L from "leaflet";
 import type { EditorStore } from "./useEditorStore";
 
 const MIN_ZOOM = 15; // below this the dots are too dense to be useful
+const OUTLINE_ZOOM = 17; // outlines of all the building tasks in view from here; the selected one always
 
-function pinIcon(color: string) {
+// small = a fix task's pin: a marker over the building's centre that doesn't hide it or catch clicks.
+function pinIcon(color: string, small = false) {
+  const s = small ? 12 : 28;
   return L.divIcon({
     className: "",
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    html: `<div style="width:28px;height:28px;border-radius:50%;box-sizing:border-box;border:3px solid #fff;background:${color};box-shadow:0 0 0 2px #000,0 2px 8px rgba(0,0,0,.6);cursor:grab"></div>`,
+    iconSize: [s, s],
+    iconAnchor: [s / 2, s / 2],
+    html: `<div style="width:${s}px;height:${s}px;border-radius:50%;box-sizing:border-box;border:${small ? 2 : 3}px solid #fff;background:${color};box-shadow:0 0 0 ${small ? 1 : 2}px #000,0 2px 8px rgba(0,0,0,.6);cursor:${small ? "default" : "grab"}"></div>`,
   });
 }
 
@@ -39,6 +44,8 @@ export default function TasksLayer({ store }: { store: EditorStore }) {
   }, [map]);
 
   const { open, typeById, items, byId, selectedId, setSelectedId, move, setBounds } = t;
+  // Re-read on every pan/zoom render (`view`), so the outlines appear/disappear when crossing OUTLINE_ZOOM.
+  const outlines = view >= 0 && map.getZoom() >= OUTLINE_ZOOM;
 
   // Tell the store what's in view so it can load those rows from the table (zoomed out = nothing).
   useEffect(() => {
@@ -61,6 +68,12 @@ export default function TasksLayer({ store }: { store: EditorStore }) {
 
     for (const it of items) {
       if (it.id === selectedId) continue;
+      if (outlines && it.geometry) {
+        L.geoJSON(it.geometry, {
+          interactive: false,
+          style: { color: color(it.type), weight: 1.5, opacity: it.status === "pending" ? 0.9 : 0.4, fillOpacity: 0.08, dashArray: "3 3" },
+        }).addTo(g);
+      }
       const movedAway = it.lat !== it.sourceLat || it.lon !== it.sourceLon;
       const dot = L.circleMarker([it.lat, it.lon], {
         radius: movedAway ? 6 : 5,
@@ -79,10 +92,14 @@ export default function TasksLayer({ store }: { store: EditorStore }) {
     const sel = selectedId != null ? byId.get(selectedId) : null;
     if (sel) {
       const col = color(sel.type);
+      if (sel.geometry) {
+        L.geoJSON(sel.geometry, { interactive: false, style: { color: col, weight: 3, opacity: 1, fillOpacity: 0.15 } }).addTo(g);
+      }
       const line = L.polyline([[sel.sourceLat, sel.sourceLon], [sel.lat, sel.lon]], { color: col, weight: 2, dashArray: "4 4", interactive: false });
       line.addTo(g);
       L.circleMarker([sel.sourceLat, sel.sourceLon], { radius: 3, color: "#000", weight: 1, fillColor: "#fff", fillOpacity: 1, interactive: false }).addTo(g);
-      const mk = L.marker([sel.lat, sel.lon], { draggable: sel.status === "pending", icon: pinIcon(col), zIndexOffset: 5000, keyboard: false });
+      const fix = sel.mode === "fix";
+      const mk = L.marker([sel.lat, sel.lon], { draggable: !fix && sel.status === "pending", icon: pinIcon(col, fix), zIndexOffset: 5000, keyboard: false, interactive: !fix });
       mk.on("drag", () => {
         const p = mk.getLatLng();
         line.setLatLngs([[sel.sourceLat, sel.sourceLon], [p.lat, p.lng]]);
@@ -94,7 +111,7 @@ export default function TasksLayer({ store }: { store: EditorStore }) {
       mk.addTo(g);
     }
     // `view` is intentionally not a dependency here: pan/zoom reloads `items` via setBounds.
-  }, [map, open, typeById, items, selectedId, byId, setSelectedId, move]);
+  }, [map, open, typeById, items, selectedId, byId, setSelectedId, move, outlines]);
 
   return null;
 }

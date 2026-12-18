@@ -16,7 +16,7 @@ import { tagsToText, textToTags } from "../lib/tasks";
 import {
   createTasks, createTaskType, deleteTask, deleteTaskImage, deleteTaskType, fetchTaskSummary, listTaskImages, listTasks, listTaskTypes,
   parseTaskLines, setTaskStatus, splitAssignTasks, taskImageUrl, unassignTasks, updateTaskType, uploadTaskImage,
-  type EditTask, type TaskImage, type TaskStatus, type TaskSummaryRow, type TaskType,
+  type EditTask, type TaskImage, type TaskStatus, type TaskMode, type TaskSummaryRow, type TaskType,
 } from "./api";
 
 const PAGE_SIZE = 50;
@@ -76,12 +76,16 @@ function Photos({ task, canEdit, onChange }: { task: EditTask; canEdit: boolean;
     </div>
   );
 }
-// One task type: whether a photo is required, its colour on the map and the OSM tags a task gets by default.
-function TypeRow({ t, busy, onSave, onDelete }: { t: TaskType; busy: boolean; onSave: (requiresImage: boolean, color: string, tags: Record<string, string>) => void; onDelete: () => void }) {
+const MODE_LABEL: Record<TaskMode, string> = { node: "Accept adds a point", fix: "Fix the map, then mark done" };
+
+// One task type: whether a photo is required, its colour on the map, the OSM tags a task gets by
+// default, and its mode (add a point, or fix what's on the map such as a building).
+function TypeRow({ t, busy, onSave, onDelete }: { t: TaskType; busy: boolean; onSave: (requiresImage: boolean, color: string, tags: Record<string, string>, mode: TaskMode) => void; onDelete: () => void }) {
   const [requiresImage, setRequiresImage] = useState(t.requiresImage);
   const [color, setColor] = useState(t.color);
   const [tags, setTags] = useState(tagsToText(t.defaultTags ?? {}));
-  const dirty = requiresImage !== t.requiresImage || color !== t.color || tags.trim() !== tagsToText(t.defaultTags ?? {}).trim();
+  const [mode, setMode] = useState<TaskMode>(t.mode ?? "node");
+  const dirty = requiresImage !== t.requiresImage || color !== t.color || mode !== (t.mode ?? "node") || tags.trim() !== tagsToText(t.defaultTags ?? {}).trim();
   return (
     <div className="flex flex-wrap items-center gap-3">
       <span className="w-44 font-medium">{t.label}</span>
@@ -90,9 +94,12 @@ function TypeRow({ t, busy, onSave, onDelete }: { t: TaskType; busy: boolean; on
         <input type="checkbox" style={{ width: "auto" }} checked={requiresImage} onChange={() => setRequiresImage(!requiresImage)} />
         Requires a photo
       </label>
+      <select className={input} style={{ width: "auto" }} value={mode} onChange={(e) => setMode(e.target.value as TaskMode)} title="What finishing a task means">
+        {(Object.keys(MODE_LABEL) as TaskMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
+      </select>
       <textarea style={{ width: 240, height: 38 }} className={input + " resize-y font-mono"} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="default OSM tags, key=value per line" spellCheck={false} />
       <span className="text-[color:var(--text-muted)]">{t.tasks} tasks</span>
-      <button className={primary} disabled={busy || !dirty} onClick={() => onSave(requiresImage, color, textToTags(tags))}>Save</button>
+      <button className={primary} disabled={busy || !dirty} onClick={() => onSave(requiresImage, color, textToTags(tags), mode)}>Save</button>
       <button className={btn} disabled={busy || t.tasks > 0} title={t.tasks > 0 ? "Delete its tasks first" : ""} onClick={onDelete}>Delete</button>
     </div>
   );
@@ -243,7 +250,7 @@ export default function EditTasksPage() {
           <div className="mt-3 flex flex-col gap-2">
             {typeList.map((t) => (
               <TypeRow key={t.id} t={t} busy={busy}
-                onSave={(requiresImage, color, tags) => run(async () => (await updateTaskType(t.id, t.label, requiresImage, { color, defaultTags: tags }), `Saved ${t.label}`))}
+                onSave={(requiresImage, color, tags, mode) => run(async () => (await updateTaskType(t.id, t.label, requiresImage, { color, defaultTags: tags, mode }), `Saved ${t.label}`))}
                 onDelete={() => run(async () => (await deleteTaskType(t.id), `Deleted type ${t.label}`))} />
             ))}
             <div className="flex flex-wrap items-center gap-3 border-t border-[color:var(--border)] pt-2">

@@ -3,6 +3,10 @@
 // Edit tasks in the map editor: your share of the work shows as dots on the map. Click a dot, look at
 // its photo, drag the dot onto the real object, check the OSM tags, then Accept (adds a node to the
 // working graph and marks the task done) or Skip. Every change is saved to the task as it happens.
+//
+// "Fix" tasks (buildings: off the road, add, height, redraw) work on what is already on the map: the
+// task's outline shows which building, the mapper edits it with the normal tools (and can set its
+// height here), then marks the task done. The edits themselves are saved with the editor's Save.
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -99,6 +103,114 @@ function TaskPhotos({ taskId, imageCount, canEdit, onChange }: { taskId: number;
       ) : null}
       {err ? <div className="text-red-400">{err}</div> : null}
     </div>
+  );
+}
+
+// What to do, per building task type; other fix types show their note only.
+const FIX_HOWTO: Record<string, string> = {
+  building_off_road: "Move or reshape the outlined building so it no longer covers the road (keep the real building, just off the road), then Mark done.",
+  building_add: "Google found a building with a place in it here, drawn over the road. Draw the real building next to the road (building=yes), then Mark done.",
+  building_height: "Select the building, check its height (about 3 m per floor) and set it below, then Mark done.",
+  building_redraw: "This outline covers a whole block. Delete it and draw the separate houses, then Mark done.",
+};
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+// A fix task: facts, the selected building's height, Mark done / Skip.
+function FixTask({ store, sel }: { store: EditorStore; sel: EditTask }) {
+  const t = store.tasks;
+  const entry = store.selection.length === 1 && store.selection[0].type === "way" ? store.selection[0] : null;
+  const way = entry ? store.graph.get("way", entry.id) : undefined;
+  const isBuilding = !!way?.tags.building;
+  const measured = num(sel.data?.height);
+  const roadShare = num(sel.data?.roadShare);
+  const current = way?.tags.height ?? "";
+  // Re-keyed on the building, so the box resets when another one is selected.
+  const key = String(way?.id ?? "");
+  const [height, setHeight] = useState<{ key: string; text: string }>({ key: "", text: "" });
+  const heightText = height.key === key ? height.text : current || (measured != null ? String(Math.round(measured)) : "");
+  const h = Number(heightText.replace(",", "."));
+  const heightOk = heightText.trim() !== "" && Number.isFinite(h) && h >= 2 && h <= 400;
+
+  function applyHeight() {
+    if (!way || !heightOk) return;
+    if (!store.changeset) {
+      store.flash("Start an editing session first — setting a height changes the map.");
+      return;
+    }
+    store.changeTags("way", way.id, { ...way.tags, height: String(+h.toFixed(1)) });
+    store.flash(`height=${+h.toFixed(1)} set on the building — save your changes when ready`);
+  }
+
+  async function done() {
+    // The way it was about, once it has a real id (a new, unsaved one is negative).
+    const osmWayId = way && way.id > 0 ? way.id : undefined;
+    if (await t.save(sel.id, { status: "done", ...(osmWayId ? { osmWayId } : {}) })) {
+      t.setSelectedId(null);
+      if (store.hasUnsavedChanges) store.flash("Task done — remember to save your map changes");
+    }
+  }
+
+  async function setStatus(status: "pending" | "skipped") {
+    await t.save(sel.id, { status });
+    t.setSelectedId(null);
+  }
+
+  return (
+    <>
+      <div className="text-[11px] text-[color:var(--text-primary)]">{FIX_HOWTO[sel.type] ?? sel.note}</div>
+      <div className="text-[11px] text-[color:var(--text-muted)]">
+        {FIX_HOWTO[sel.type] && sel.note ? <div>{sel.note}</div> : null}
+        {roadShare != null ? <div>{Math.round(roadShare * 100)}% of it is on the road</div> : null}
+        {measured != null ? <div>Google measured about {Math.round(measured)} m (≈ {Math.max(1, Math.round(measured / 3))} floors)</div> : null}
+        <div>
+          {STATUS_LABEL[sel.status]}
+          {sel.osmWayId ? ` · way ${sel.osmWayId}` : ""}
+        </div>
+      </div>
+
+      <div className={heading}>Height</div>
+      {isBuilding && way ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[11px] text-[color:var(--text-muted)]">
+            Selected building (way {way.id}){current ? `: height=${current}` : ": no height"}
+            {way.tags["building:levels"] ? `, building:levels=${way.tags["building:levels"]}` : ""}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              value={heightText}
+              onChange={(e) => setHeight({ key, text: e.target.value })}
+              inputMode="decimal"
+              className="w-20 rounded-md border border-[color:var(--border)] bg-[color:var(--surface-1)] px-2 py-1 text-[12px] text-[color:var(--text-primary)]"
+              aria-label="Height in metres"
+            />
+            <span className="text-[11px] text-[color:var(--text-muted)]">m</span>
+            <button type="button" className={btn} disabled={!heightOk || heightText === current} onClick={applyHeight}>
+              Set height
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="text-[11px] text-[color:var(--text-muted)]">Click the building on the map to see or change its height.</div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {sel.status === "pending" ? (
+          <>
+            <button type="button" className={primary} onClick={done}>
+              Mark done
+            </button>
+            <button type="button" className={btn} onClick={() => setStatus("skipped")}>
+              Skip
+            </button>
+          </>
+        ) : (
+          <button type="button" className={btn} onClick={() => setStatus("pending")}>
+            Move back to pending
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -236,7 +348,7 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
       {t.types.length ? (
         <>
           <div className="text-[10px] text-[color:var(--text-muted)]">
-            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Use Next (or click a dot), drag it onto the real object, check the tags, then Accept. Every change is saved.
+            Dots load from zoom 15{t.loading ? " — loading…" : ""}. Use Next (or click a dot), drag it onto the real object, check the tags, then Accept. Building tasks: fix the outlined building, then Mark done. Every change is saved.
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -310,7 +422,13 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
                 {typeOf(sel.type)?.label ?? sel.type.replace(/_/g, " ")}
                 <span className="ml-auto text-[11px] font-normal text-[color:var(--text-muted)]">#{sel.id}</span>
               </div>
-              <TaskPhotos taskId={sel.id} imageCount={sel.imageCount} canEdit={t.isAdmin || sel.status === "pending"} onChange={t.reload} />
+              {sel.mode !== "fix" || sel.imageCount > 0 ? (
+                <TaskPhotos taskId={sel.id} imageCount={sel.imageCount} canEdit={t.isAdmin || sel.status === "pending"} onChange={t.reload} />
+              ) : null}
+              {sel.mode === "fix" ? (
+                <FixTask key={sel.id} store={store} sel={sel} />
+              ) : (
+                <>
               <div className="text-[11px] text-[color:var(--text-muted)]">
                 {sel.note ? <div className="break-all">{sel.note}</div> : null}
                 <div>
@@ -352,6 +470,8 @@ export default function TasksPanel({ store, onClose }: { store: EditorStore; onC
                   </button>
                 )}
               </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="text-[11px] text-[color:var(--text-muted)]">No dot selected.</div>
