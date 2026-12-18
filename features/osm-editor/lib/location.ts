@@ -71,6 +71,10 @@ export function boundsCenter(b: Bounds): LatLon {
   return { lat: (b.minLat + b.maxLat) / 2, lon: (b.minLon + b.maxLon) / 2 };
 }
 
+// A task whose tile is this coarse (or coarser) is an area to map, not a point: its tile outline is drawn in
+// the editor. Kept here (no Leaflet) so server-rendered code can import it.
+export const AREA_MAX_Z = 18;
+
 export function formatTile(t: TileId): string {
   return `${t.z}/${t.x}/${t.y}`;
 }

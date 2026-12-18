@@ -8,12 +8,9 @@ import { useEffect, useRef, useState } from "react";
 import { useMap } from "react-leaflet";
 import L from "leaflet";
 import type { EditorStore } from "./useEditorStore";
-import { tileBounds } from "./lib/location";
+import { AREA_MAX_Z, tileBounds } from "./lib/location";
 
 const MIN_ZOOM = 15; // below this the dots are too dense to be useful
-// A task whose tile is this coarse (or coarser) is an area to map, not a point: its tile boundary is drawn
-// and everything outside it is dimmed, so you can see where to stop. Point tasks use z17+ / z24.
-export const AREA_MAX_Z = 18;
 
 function pinIcon(color: string) {
   return L.divIcon({
