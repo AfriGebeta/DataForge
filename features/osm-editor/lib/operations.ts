@@ -1208,3 +1208,93 @@ export function convertRoundaboutsInBounds(
   }
   return { graph: g, converted, skipped };
 }
+
+// ── same-direction duplicate roads ─────────────────────────────────
+
+// Two roads drawn side by side that are really one road (the same carriageway mapped twice, e.g.
+// the pairs in the road-width run's same_direction list). Keeps `keepId`'s line, drops `dropId`'s,
+// gives the survivor `highway`, copies over tags it lacks, repoints relations, and re-attaches any
+// side street that was connected to the dropped line. Refuses opposite one-way lines — those are a
+// dual carriageway, not a duplicate.
+export const PARALLEL_MAX_GAP_M = 40;
+const REATTACH_MAX_M = 40;
+
+export function parallelProblem(graph: Graph, aId: number, bId: number): string | null {
+  const a = graph.way(aId);
+  const b = graph.way(bId);
+  if (!a || !b || a.id === b.id) return "Select two roads.";
+  if (isClosedWay(a) || isClosedWay(b)) return "Closed rings can't be merged as duplicate roads.";
+  const pts = (w: WayEntity) => w.nodeIds.map((id) => graph.node(id)).filter((n): n is NodeEntity => !!n).map((n) => geo.project(n.lat, n.lon));
+  const pa = pts(a);
+  const pb = pts(b);
+  if (pa.length < 2 || pb.length < 2) return "A selected road has no geometry loaded.";
+
+  // Same direction: compare each line's overall heading, flipping nothing — the user must be sure.
+  const heading = (p: geo.Vec[]) => geo.sub(p[p.length - 1], p[0]);
+  const opposed = geo.dot(heading(pa), heading(pb)) < 0;
+  const oneway = (w: WayEntity) => !!w.tags.oneway && w.tags.oneway !== "no";
+  if (opposed && (oneway(a) || oneway(b))) {
+    return "These roads run in opposite directions (a dual carriageway). Only roads going the same way can be merged as one.";
+  }
+
+  // Side by side: each point of the dropped line must be close to the kept line.
+  const nearest = (p: geo.Vec, line: geo.Vec[]) => {
+    let best = Infinity;
+    for (let i = 0; i < line.length - 1; i++) best = Math.min(best, geo.dist(p, geo.closestOnSegment(p, line[i], line[i + 1]).point));
+    return best;
+  };
+  // project() is in Mercator metres-ish; scale by cos(lat) so the gap is ground metres.
+  const lat = graph.node(a.nodeIds[0])?.lat ?? 0;
+  const k = Math.cos((lat * Math.PI) / 180);
+  const gaps = pb.map((p) => nearest(p, pa) * k).sort((x, y) => x - y);
+  const median = gaps[Math.floor(gaps.length / 2)];
+  if (median > PARALLEL_MAX_GAP_M) return `These roads are about ${Math.round(median)} m apart — too far to be the same road.`;
+  return null;
+}
+
+export function mergeParallelWays(graph: Graph, keepId: number, dropId: number, highway: string): { graph: Graph } | { reason: string } {
+  const problem = parallelProblem(graph, keepId, dropId);
+  if (problem) return { reason: problem };
+  const keep = graph.way(keepId)!;
+  const drop = graph.way(dropId)!;
+
+  // Tags: the survivor wins; anything it lacks is copied from the dropped line.
+  const tags: OsmTags = { ...drop.tags, ...keep.tags, highway };
+  let g = graph.replace({ ...keep, tags });
+
+  // Side streets that met the dropped line now meet the kept one: weld each shared node onto the
+  // nearest node of the kept line (when close enough).
+  const keepNodes = keep.nodeIds.map((id) => g.node(id)).filter((n): n is NodeEntity => !!n);
+  for (const nid of new Set(drop.nodeIds)) {
+    if (keep.nodeIds.includes(nid)) continue;
+    const n = g.node(nid);
+    if (!n) continue;
+    const sideWays = g.parentWays(nid).filter((w) => w.id !== drop.id && w.id !== keep.id);
+    if (sideWays.length === 0) continue;
+    let best: NodeEntity | null = null;
+    let bestD = Infinity;
+    for (const m of keepNodes) {
+      const d = geo.meters(n.lat, n.lon, m.lat, m.lon);
+      if (d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    if (best && bestD <= REATTACH_MAX_M) g = mergeNodes(g, best.id, nid);
+  }
+
+  const dropNow = g.way(dropId);
+  if (!dropNow) return { graph: g };
+  for (const rel of g.parentRelations("way", dropId)) {
+    const hasKeep = rel.members.some((m) => m.type === "way" && m.ref === keepId);
+    const members = rel.members.flatMap((m) => (m.type === "way" && m.ref === dropId ? (hasKeep ? [] : [{ ...m, ref: keepId }]) : [m]));
+    g = g.replace({ ...rel, members });
+  }
+  g = deleteWay(g, dropId);
+  // Nodes only the dropped line used (and that carry no tags) would be left stray — remove them.
+  for (const nid of new Set(dropNow.nodeIds)) {
+    const n = g.node(nid);
+    if (n && Object.keys(n.tags).length === 0 && g.parentWays(nid).length === 0 && g.parentRelations("node", nid).length === 0) g = deleteNode(g, nid);
+  }
+  return { graph: g };
+}

@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { X } from "lucide-react";
-import { joinSelectedWays } from "./selectionOps";
+import { joinSelectedWays, mergeParallelSelected } from "./selectionOps";
 import type { EditorStore } from "./useEditorStore";
 
 const buttonClass =
@@ -22,17 +22,33 @@ export default function JoinRoadTypeDialog({ store, onClose }: { store: EditorSt
   const [choice, setChoice] = useState(draft.options[0]);
   const [custom, setCustom] = useState("");
   const value = choice === OTHER ? custom.trim() : choice;
+  const parallel = draft.mode === "parallel";
+  const name = (id: number) => store.graph.way(id)?.tags.name || `way ${id}`;
+  // Which line survives: default is the one with more nodes (usually the better-drawn one).
+  const [keepId, setKeepId] = useState(() => [...draft.wayIds].sort((a, b) => (store.graph.way(b)?.nodeIds.length ?? 0) - (store.graph.way(a)?.nodeIds.length ?? 0))[0]);
 
   return (
     <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/40" onMouseDown={onClose}>
       <div className="w-[360px] rounded-xl border border-[color:var(--border)] bg-[color:var(--surface-1)] p-4 shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-[14px] font-semibold text-[color:var(--text-primary)]">Merge {draft.wayIds.length} roads</h2>
-            <p className="mt-1 text-[12px] text-[color:var(--text-muted)]">These roads have different road types. Which type should the merged road be?</p>
+            <h2 className="text-[14px] font-semibold text-[color:var(--text-primary)]">{parallel ? "Merge duplicate roads" : `Merge ${draft.wayIds.length} roads`}</h2>
+            <p className="mt-1 text-[12px] text-[color:var(--text-muted)]">{parallel ? "These two roads run side by side in the same direction. One line is kept and the other is removed." : "These roads have different road types. Which type should the merged road be?"}</p>
           </div>
           <button onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
         </div>
+        {parallel && (
+          <div className="flex flex-col gap-1.5 py-2">
+            <div className="text-[11px] text-[color:var(--text-muted)]">Keep this line:</div>
+            {draft.wayIds.map((id) => (
+              <label key={id} className="flex items-center gap-2 text-[12px] text-[color:var(--text-primary)]">
+                <input type="radio" name="parallel-keep" checked={keepId === id} onChange={() => setKeepId(id)} />
+                {name(id)} <span className="text-[color:var(--text-muted)]">({store.graph.way(id)?.nodeIds.length} points, {store.graph.way(id)?.tags.highway ?? "no type"})</span>
+              </label>
+            ))}
+            <div className="pt-1 text-[11px] text-[color:var(--text-muted)]">Road type of the result:</div>
+          </div>
+        )}
         <div className="flex flex-col gap-1.5 py-2">
           {draft.options.map((o) => (
             <label key={o} className="flex items-center gap-2 text-[12px] text-[color:var(--text-primary)]">
@@ -54,7 +70,8 @@ export default function JoinRoadTypeDialog({ store, onClose }: { store: EditorSt
             className={primaryClass}
             disabled={!/^[a-z_]+$/.test(value)}
             onClick={() => {
-              joinSelectedWays(store, draft.wayIds, value);
+              if (parallel) mergeParallelSelected(store, keepId, draft.wayIds.find((w) => w !== keepId)!, value);
+              else joinSelectedWays(store, draft.wayIds, value);
               onClose();
             }}
           >

@@ -144,7 +144,7 @@ export function useEditorStore() {
   const [showMinimap, setShowMinimap] = useState(false);
   const [copyTagsDialogOpen, setCopyTagsDialogOpen] = useState(false);
   // Set when merging roads whose road types differ: the dialog asks which one to keep.
-  const [joinDraft, setJoinDraft] = useState<{ wayIds: number[]; options: string[] } | null>(null);
+  const [joinDraft, setJoinDraft] = useState<{ wayIds: number[]; options: string[]; mode?: "join" | "parallel" } | null>(null);
   const [dataVisible, setDataVisible] = useState(true);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [flashMessage, setFlashMessage] = useState<{ text: string; n: number } | null>(null);

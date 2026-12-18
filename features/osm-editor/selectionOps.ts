@@ -41,6 +41,8 @@ import {
   downgradeSelection,
   extractNode,
   joinWaysForced,
+  mergeParallelWays,
+  parallelProblem,
   nudgeNodes,
   scaleNodes,
   mergePolygons,
@@ -89,6 +91,17 @@ export function joinSelectedWays(store: EditorStore, wayIds: number[], highway?:
   store.commitGraph(g);
   const kept = g.visibleWays().find((w) => wayIds.includes(w.id));
   if (kept) store.select({ type: "way", id: kept.id }, false);
+}
+
+// Same-direction duplicate roads: keeps `keepId`'s line, drops the other, sets the road type.
+export function mergeParallelSelected(store: EditorStore, keepId: number, dropId: number, highway: string) {
+  const r = mergeParallelWays(store.graph, keepId, dropId, highway);
+  if ("reason" in r) {
+    store.flash(r.reason);
+    return;
+  }
+  store.commitGraph(r.graph);
+  store.select({ type: "way", id: keepId }, false);
 }
 
 export function buildOperations(store: EditorStore): SelectionOp[] {
@@ -219,6 +232,22 @@ export function buildOperations(store: EditorStore): SelectionOp[] {
           return;
         }
         joinSelectedWays(store, wayIds);
+      },
+    });
+  }
+
+  // Same road drawn twice side by side, same direction → keep one line.
+  if (wayIds.length === 2 && selection.length === 2 && !wayIds.some((id) => isAreaWay(graph, id))) {
+    const problem = parallelProblem(graph, wayIds[0], wayIds[1]);
+    ops.push({
+      id: "merge-parallel",
+      label: "Merge duplicate parallel roads into one",
+      icon: Combine,
+      enabled: !problem,
+      disabledReason: problem ?? undefined,
+      run: () => {
+        const types = [...new Set(wayIds.map((id) => graph.way(id)?.tags.highway).filter((h): h is string => !!h))];
+        store.setJoinDraft({ wayIds, options: types.length ? types : ["residential"], mode: "parallel" });
       },
     });
   }
