@@ -9,6 +9,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type L from "leaflet";
+import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
 import {
   downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, verifyMany,
   type RoadPiece, type RoadStatus, type SummaryCount,
@@ -19,12 +20,15 @@ const RoadWidthsMap = dynamic(() => import("./RoadWidthsMap"), {
   loading: () => <div className="flex h-full w-full items-center justify-center text-[12px] text-[color:var(--text-muted)]">Loading map…</div>,
 });
 
+const ALL_BASEMAPS = [...IMAGERY, ...GOOGLE_IMAGERY];
+
 const input =
   "w-full rounded-md border border-[color:var(--border)] bg-[color:var(--surface-1)] px-2.5 py-1.5 text-[12px] text-[color:var(--text-primary)] outline-none focus:border-[color:var(--orange-400)]/50";
 const btn =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface-2)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--text-primary)] transition hover:bg-[color:var(--surface-3)] disabled:opacity-40";
 const primary = btn + " !border-[color:var(--orange-400)]/30 !bg-[color:var(--orange-500)]/15 !text-[color:var(--orange-400)]";
 const MAX_LOADED = 6000;
+const BASEMAP_KEY = "road-widths:basemap";
 
 const SOURCES = [
   { id: "measured", label: "Measured", color: "#22c55e" },
@@ -54,6 +58,11 @@ export default function RoadWidthsPage() {
   const [view, setView] = useState<{ bbox: [number, number, number, number]; zoom: number } | null>(null);
   const [fitToken, setFitToken] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [basemap, setBasemap] = useState("osm");
+  useEffect(() => {
+    const saved = window.localStorage.getItem(BASEMAP_KEY);
+    if (saved && ALL_BASEMAPS.some((b) => b.id === saved)) setBasemap(saved);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController | null>(null);
@@ -63,8 +72,8 @@ export default function RoadWidthsPage() {
   const refreshSummary = useCallback(() => {
     void fetchSummary()
       .then((s) => {
-        setCounts(s.counts);
-        setHighwayOptions(s.highways);
+        setCounts(s.counts ?? []);
+        setHighwayOptions(s.highways ?? []);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load summary"));
   }, []);
@@ -90,8 +99,9 @@ export default function RoadWidthsPage() {
     setLoading(true);
     listRoads({ bbox: searching ? undefined : view?.bbox, sources, statuses, highways, q: qDebounced, limit: MAX_LOADED }, ac.signal)
       .then((r) => {
-        setRoads(r.data);
-        setTotal(r.total);
+        if (ac.signal.aborted) return;
+        setRoads(r.data ?? []);
+        setTotal(r.total ?? 0);
         setError(null);
         if (searching) setFitToken((n) => n + 1);
       })
@@ -135,7 +145,20 @@ export default function RoadWidthsPage() {
   return (
     <div className="flex h-[calc(100vh-4rem)] min-h-[520px] w-full overflow-hidden">
       <div className="relative min-w-0 flex-1">
-        <RoadWidthsMap roads={roads} selectedId={selectedId} onSelect={setSelectedId} onView={onView} fitToken={fitToken} />
+        <RoadWidthsMap roads={roads} selectedId={selectedId} onSelect={setSelectedId} onView={onView} fitToken={fitToken} basemap={basemap} />
+        <select
+          aria-label="Map background"
+          className={input + " absolute right-3 top-3 z-[1000] !w-auto shadow"}
+          value={basemap}
+          onChange={(e) => {
+            setBasemap(e.target.value);
+            window.localStorage.setItem(BASEMAP_KEY, e.target.value);
+          }}
+        >
+          {ALL_BASEMAPS.map((b) => (
+            <option key={b.id} value={b.id}>{b.id.includes("satellite") ? "🛰 " : ""}{b.name}</option>
+          ))}
+        </select>
         <div className="pointer-events-none absolute left-3 top-3 z-[1000] rounded-md bg-[color:var(--surface-1)]/90 px-2.5 py-1.5 text-[11px] text-[color:var(--text-secondary)] shadow">
           {loading ? "Loading…" : `${roads.length.toLocaleString()} of ${total.toLocaleString()} pieces shown`}
           {!loading && total > roads.length ? " — zoom in or filter to see the rest" : ""}

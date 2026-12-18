@@ -4,6 +4,8 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useMemo } from "react";
 import L from "leaflet";
 import { MapContainer, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { API_BASE_URL } from "@/lib/api-config";
+import { resolveImagery, resolveTileUrl } from "../lib/imagery";
 import type { RoadPiece } from "./api";
 
 export const SOURCE_COLOR = { measured: "#22c55e", estimated: "#f59e0b", none: "#9ca3af" } as const;
@@ -33,18 +35,20 @@ function FitTo({ roads, token }: { roads: RoadPiece[]; token: number }) {
 }
 
 export default function RoadWidthsMap({
-  roads, selectedId, onSelect, onView, fitToken,
+  roads, selectedId, onSelect, onView, fitToken, basemap,
 }: {
+  basemap: string;
   roads: RoadPiece[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onView: (b: L.LatLngBounds, zoom: number) => void;
   fitToken: number;
 }) {
+  const layer = resolveImagery(basemap, "") ?? resolveImagery("osm", "")!;
   const renderer = useMemo(() => L.canvas({ padding: 0.5, tolerance: 6 }), []);
   return (
     <MapContainer center={[9.02, 38.75]} zoom={13} preferCanvas renderer={renderer} className="h-full w-full" zoomControl>
-      <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
+      <TileLayer key={layer.id} attribution={layer.attribution} url={resolveTileUrl(layer, API_BASE_URL)} subdomains={layer.subdomains ?? "abc"} maxZoom={layer.maxZoom} />
       <Events onView={onView} />
       <FitTo roads={roads} token={fitToken} />
       {roads.map((r) => {
