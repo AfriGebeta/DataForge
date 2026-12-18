@@ -1,0 +1,100 @@
+import { apiFetch } from "@/lib/api-fetch";
+import { API_BASE_URL } from "@/lib/api-config";
+
+const ENDPOINT = `${API_BASE_URL}/api/v1/road-widths`;
+
+export type RoadStatus = "unreviewed" | "verified" | "corrected";
+export type RoadSource = "measured" | "estimated" | "none";
+
+export interface RoadPiece {
+  id: string;
+  osmWayId: number | null;
+  name: string;
+  highway: string;
+  direction: string;
+  seenBothWays: boolean;
+  coords: [number, number][]; // [lon, lat]
+  source: RoadSource;
+  confidence: string;
+  imagesUsed: number;
+  imagesTried: number;
+  origWidthM: number | null;
+  origLanes: number | null;
+  widthM: number | null;
+  lanes: number | null;
+  status: RoadStatus;
+  note: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+
+export interface RoadFilter {
+  bbox?: [number, number, number, number]; // minLon,minLat,maxLon,maxLat
+  sources?: string[];
+  statuses?: string[];
+  highways?: string[];
+  q?: string;
+  limit?: number;
+}
+
+export interface SummaryCount {
+  source: RoadSource;
+  status: RoadStatus;
+  count: number;
+}
+
+async function json<T>(res: Response): Promise<T> {
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) || `Request failed (${res.status})`);
+  return body as T;
+}
+
+export async function listRoads(f: RoadFilter, signal?: AbortSignal) {
+  const q = new URLSearchParams({ limit: String(f.limit ?? 6000) });
+  if (f.bbox) q.set("bbox", f.bbox.join(","));
+  if (f.sources?.length) q.set("source", f.sources.join(","));
+  if (f.statuses?.length) q.set("status", f.statuses.join(","));
+  if (f.highways?.length) q.set("highway", f.highways.join(","));
+  if (f.q) q.set("q", f.q);
+  return json<{ data: RoadPiece[]; total: number }>(await apiFetch(`${ENDPOINT}?${q}`, { signal }));
+}
+
+export async function fetchSummary() {
+  return json<{ counts: SummaryCount[]; highways: string[] }>(await apiFetch(`${ENDPOINT}/summary`));
+}
+
+export interface SaveBody {
+  widthM: number | null;
+  lanes: number | null;
+  status: RoadStatus;
+  note: string;
+  wholeWay: boolean;
+}
+
+export async function saveRoad(id: string, body: SaveBody) {
+  return json<{ segment: RoadPiece; changed: number }>(
+    await apiFetch(`${ENDPOINT}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  );
+}
+
+export async function resetRoad(id: string) {
+  return json<{ segment: RoadPiece }>(await apiFetch(`${ENDPOINT}/${encodeURIComponent(id)}/reset`, { method: "POST" }));
+}
+
+export async function verifyMany(ids: string[]) {
+  return json<{ changed: number }>(
+    await apiFetch(`${ENDPOINT}/bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status: "verified" }) }),
+  );
+}
+
+// The export route needs the auth header, so fetch it and hand the browser a blob.
+export async function downloadExport(format: "csv" | "geojson") {
+  const res = await apiFetch(`${ENDPOINT}/export?format=${format}`);
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `road_widths.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}

@@ -39,3 +39,13 @@ export const cleanupPageConfig = {
   path: "/osm-editor/building-cleanup",
   apiEndpoint: "/api/v1/building-cleanup",
 } satisfies PageConfig;
+
+export const roadWidthsPageConfig = {
+  id: "road-widths",
+  label: "Road Widths",
+  title: "Road Widths",
+  icon: "ti-road",
+  slug: "osm-editor/road-widths",
+  path: "/osm-editor/road-widths",
+  apiEndpoint: "/api/v1/road-widths",
+} satisfies PageConfig;
