@@ -15,7 +15,7 @@ import { fetchCurrentAdmin } from "@/features/verification/verification-queue/ap
 import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
 import { formatMapParam } from "../lib/location";
 import {
-  assignRoads, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads, verifyMany,
+  assignRoads, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads,
   type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
 } from "./api";
 
@@ -230,21 +230,6 @@ export default function RoadWidthsPage() {
   }
 
   const mine = work.find((w) => w.workerId === me?.id);
-  const visibleUnreviewedWithValue = roads.filter((r) => r.status === "unreviewed" && r.widthM != null);
-
-  async function verifyVisible() {
-    if (!visibleUnreviewedWithValue.length) return;
-    if (!window.confirm(`Mark ${visibleUnreviewedWithValue.length} pieces on screen as correct?`)) return;
-    try {
-      await verifyMany(visibleUnreviewedWithValue.map((r) => r.id));
-      const ids = new Set(visibleUnreviewedWithValue.map((r) => r.id));
-      setRoads((rs) => rs.map((r) => (ids.has(r.id) ? { ...r, status: "verified" as RoadStatus } : r)));
-      refreshSummary();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed");
-    }
-  }
-
   return (
     <div className="flex h-[calc(100vh-4rem)] min-h-[520px] w-full overflow-hidden">
       <div className="relative min-w-0 flex-1">
@@ -334,8 +319,8 @@ export default function RoadWidthsPage() {
         </section>
 
         {me?.admin ? (
-          <details className="rounded-lg border border-[color:var(--border)] p-3">
-            <summary className="cursor-pointer text-[12px] font-semibold text-[color:var(--text-primary)]">Hand out work (admin)</summary>
+          <details open className="rounded-lg border border-[color:var(--border)] p-3">
+            <summary className="cursor-pointer text-[12px] font-semibold text-[color:var(--text-primary)]">Split between people (admin)</summary>
             <div className="mt-3 flex flex-col gap-2 text-[12px]">
               <div className="text-[color:var(--text-muted)]">
                 Pick a filter above (for example “No value” or “Estimated”), then pick people. The pieces are cut into west→east strips so each person gets one compact area.
@@ -389,9 +374,6 @@ export default function RoadWidthsPage() {
         )}
 
         <section className="mt-auto flex flex-col gap-2 border-t border-[color:var(--border)] pt-3">
-          <button className={btn} disabled={!visibleUnreviewedWithValue.length} onClick={verifyVisible}>
-            Mark {visibleUnreviewedWithValue.length || ""} unreviewed pieces on screen as correct
-          </button>
           <div className="flex gap-2">
             <button className={btn + " flex-1"} onClick={() => downloadExport("csv").catch((e) => setError(e.message))}>Export CSV</button>
             <button className={btn + " flex-1"} onClick={() => downloadExport("geojson").catch((e) => setError(e.message))}>Export GeoJSON</button>
