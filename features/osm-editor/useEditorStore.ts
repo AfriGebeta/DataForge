@@ -15,6 +15,7 @@ import { History } from "./lib/history";
 import { copyFeatures, extendWay, nodeIdsOfSelection, pasteFeatures, type Clipboard } from "./lib/operations";
 import { diffToOsmChangeXml, parseDiffResult } from "./lib/osmChangeXml";
 import { useEditTasks } from "./lib/tasks";
+import { useRoadWidths } from "./lib/roadWidths";
 import { detectLocale, translate, type Locale, type MessageKey } from "./lib/i18n";
 import { DEFAULT_IMAGERY, DEFAULT_PREFS, hasSavedPrefs, loadPrefs, savePrefs, type ImagerySettings } from "./lib/prefs";
 import { applyUploadResult } from "./lib/reconcile";
@@ -135,6 +136,7 @@ export function useEditorStore() {
   // Auto-trace: the box the user dragged, whether we're waiting for that drag,
   // and the traced lines awaiting accept/discard.
   const tasks = useEditTasks();
+  const roadWidths = useRoadWidths();
   const { syncSaved: syncTasksSaved } = tasks;
   const [traceBox, setTraceBox] = useState<Bounds | null>(null);
   const [tracePicking, setTracePicking] = useState(false);
@@ -693,6 +695,7 @@ export function useEditorStore() {
     showMinimap,
     setShowMinimap,
     tasks,
+    roadWidths,
     traceBox,
     setTraceBox,
     tracePicking,

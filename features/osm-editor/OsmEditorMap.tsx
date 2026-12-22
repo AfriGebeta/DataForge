@@ -35,6 +35,7 @@ import type { Graph, NodeEntity, OsmTags, WayEntity } from "./lib/graph";
 import DrawController from "./DrawController";
 import MapNavigation from "./MapNavigation";
 import TasksLayer from "./TasksLayer";
+import RoadWidthsLayer from "./RoadWidthsLayer";
 import TransformController from "./TransformController";
 import { filterFeatures } from "./lib/featureFilters";
 import { noteDivIcon } from "./lib/noteIcon";
@@ -746,6 +747,7 @@ export default function OsmEditorMap({ store, registerBoundsGetter, loadedAreaBo
       ) : null}
       <MapNavigation store={store} />
       <TasksLayer store={store} />
+      <RoadWidthsLayer store={store} />
 
       {loadedAreaBounds ? (
         <Rectangle bounds={loadedAreaBounds} pathOptions={{ color: "#38bdf8", weight: 1, dashArray: "6 4", fill: false }} interactive={false} />

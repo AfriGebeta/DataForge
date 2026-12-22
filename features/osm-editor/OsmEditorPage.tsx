@@ -16,6 +16,7 @@ import Walkthrough from "./Walkthrough";
 import { useNavigationShortcuts } from "./shortcuts";
 import AutoTracePanel from "./panels/AutoTracePanel";
 import TasksPanel from "./panels/TasksPanel";
+import RoadWidthsPanel from "./panels/RoadWidthsPanel";
 import StackedRoadsPanel from "./panels/StackedRoadsPanel";
 import BackgroundPanel from "./panels/BackgroundPanel";
 import LocationPanel from "./panels/LocationPanel";
@@ -150,6 +151,14 @@ export default function OsmEditorPage() {
       setTasksSelected(null);
     }
   }, [openPanel, setTasksOpen, setTasksSelected]);
+  // Switching to another panel (or none) hides the road pieces.
+  const { setOpen: setRoadsOpen, setSelectedId: setRoadsSelected } = store.roadWidths;
+  useEffect(() => {
+    if (openPanel !== "roadwidths") {
+      setRoadsOpen(false);
+      setRoadsSelected(null);
+    }
+  }, [openPanel, setRoadsOpen, setRoadsSelected]);
   // Opened from the task list ("Open" on a task): /osm-editor?panel=tasks&task=12#map=…
   const { selectWhenLoaded: selectTaskWhenLoaded } = store.tasks;
   useEffect(() => {
@@ -585,6 +594,17 @@ export default function OsmEditorPage() {
           </button>
           <button
             type="button"
+            onClick={() => {
+              store.roadWidths.setOpen(openPanel !== "roadwidths");
+              togglePanel("roadwidths");
+            }}
+            className={openPanel === "roadwidths" ? activeToolButtonClass : secondaryButtonClass}
+            title="Check and fix road widths and lanes handed out to you, on top of the map you are editing"
+          >
+            Road widths
+          </button>
+          <button
+            type="button"
             onClick={() => togglePanel("stacked")}
             className={openPanel === "stacked" ? activeToolButtonClass : secondaryButtonClass}
             title="Find roads drawn on top of each other (duplicates) in the loaded area"
@@ -775,6 +795,7 @@ export default function OsmEditorPage() {
         {!noteActive && openPanel === "measure" ? <MeasurementPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "history" ? <HistoryPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "stacked" ? <StackedRoadsPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
+        {!noteActive && openPanel === "roadwidths" ? <RoadWidthsPanel store={store} onClose={() => { setOpenPanel(null); store.roadWidths.setOpen(false); }} /> : null}
         {!noteActive && openPanel === "tasks" ? <TasksPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "trace" ? <AutoTracePanel store={store} onClose={() => setOpenPanel(null)} /> : null}
         {!noteActive && openPanel === "preferences" ? <PreferencesPanel store={store} onClose={() => setOpenPanel(null)} /> : null}
