@@ -24,7 +24,17 @@ export interface EditTask {
   completedAt: string | null;
   requiresImage: boolean;
   imageCount: number;
+  // The type's mode: "node" — Accept adds a node (traffic lights, signs); "fix" — the mapper edits
+  // what is on the map (e.g. a building), then marks the task done.
+  mode: TaskMode;
+  // What the task is about, e.g. a building outline (GeoJSON geometry), or null.
+  geometry: GeoJSON.Geometry | null;
+  // Facts for the mapper, e.g. { height: 12.5 } (measured) or { roadShare: 0.34 }.
+  data: Record<string, unknown>;
+  osmWayId: number | null; // fix tasks: the way the mapper fixed or drew
 }
+
+export type TaskMode = "node" | "fix";
 
 export interface TaskType {
   id: string;
@@ -32,6 +42,7 @@ export interface TaskType {
   requiresImage: boolean;
   color: string;
   defaultTags: Record<string, string>;
+  mode: TaskMode;
   tasks: number;
 }
 
@@ -106,6 +117,7 @@ export interface TaskPatch {
   lon?: number;
   tags?: Record<string, string>;
   osmNodeId?: number;
+  osmWayId?: number;
   resetPosition?: boolean;
 }
 
@@ -152,15 +164,16 @@ export interface TypeInput {
   requiresImage: boolean;
   color?: string;
   defaultTags?: Record<string, string>;
+  mode?: TaskMode;
 }
 
-export async function createTaskType(label: string, requiresImage: boolean, extra: Pick<TypeInput, "color" | "defaultTags"> = {}) {
+export async function createTaskType(label: string, requiresImage: boolean, extra: Pick<TypeInput, "color" | "defaultTags" | "mode"> = {}) {
   return json<{ id: string }>(
     await apiFetch(TYPES_ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label, requiresImage, ...extra }) }),
   );
 }
 
-export async function updateTaskType(id: string, label: string, requiresImage: boolean, extra: Pick<TypeInput, "color" | "defaultTags"> = {}) {
+export async function updateTaskType(id: string, label: string, requiresImage: boolean, extra: Pick<TypeInput, "color" | "defaultTags" | "mode"> = {}) {
   return json<{ updated: boolean }>(
     await apiFetch(`${TYPES_ENDPOINT}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label, requiresImage, ...extra }) }),
   );
