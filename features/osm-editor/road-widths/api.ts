@@ -101,6 +101,17 @@ export async function verifyMany(ids: string[]) {
   );
 }
 
+/** Give many pieces the same width and/or lanes. A value left out stays as it is on each piece. */
+export async function correctMany(ids: string[], v: { widthM: number | null; lanes: number | null; note: string }) {
+  const body: Record<string, unknown> = { ids };
+  if (v.widthM != null) body.widthM = v.widthM;
+  if (v.lanes != null) body.lanes = v.lanes;
+  if (v.note.trim()) body.note = v.note.trim();
+  return json<{ changed: number }>(
+    await apiFetch(`${ENDPOINT}/bulk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  );
+}
+
 // The export route needs the auth header, so fetch it and hand the browser a blob.
 export async function downloadExport(format: "csv" | "geojson") {
   const res = await apiFetch(`${ENDPOINT}/export?format=${format}`);

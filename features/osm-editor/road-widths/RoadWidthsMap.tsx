@@ -35,12 +35,13 @@ function FitTo({ roads, token }: { roads: RoadPiece[]; token: number }) {
 }
 
 export default function RoadWidthsMap({
-  roads, selectedId, onSelect, onView, fitToken, basemap,
+  roads, selectedIds, onSelect, onView, fitToken, basemap,
 }: {
   basemap: string;
   roads: RoadPiece[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  selectedIds: Set<string>;
+  /** `additive` is true when Shift (or Ctrl/Cmd) was held: add or remove the piece from the group. */
+  onSelect: (id: string, additive: boolean) => void;
   onView: (b: L.LatLngBounds, zoom: number) => void;
   fitToken: number;
 }) {
@@ -52,13 +53,13 @@ export default function RoadWidthsMap({
       <Events onView={onView} />
       <FitTo roads={roads} token={fitToken} />
       {roads.map((r) => {
-        const sel = r.id === selectedId;
+        const sel = selectedIds.has(r.id);
         return (
           <Polyline
             key={r.id + (sel ? "-s" : "")}
             positions={r.coords.map(([lon, lat]) => [lat, lon] as [number, number])}
             pathOptions={{ color: sel ? "#e11d48" : pieceColor(r), weight: sel ? 8 : r.widthM ? Math.min(7, 2 + r.widthM / 4) : 3, opacity: sel ? 1 : 0.85 }}
-            eventHandlers={{ click: () => onSelect(r.id) }}
+            eventHandlers={{ click: (e) => { const o = e.originalEvent; onSelect(r.id, !!(o && (o.shiftKey || o.ctrlKey || o.metaKey))); } }}
           >
             <Tooltip sticky>
               {r.name || r.highway} · {r.widthM != null ? `${r.widthM} m` : "no width"}

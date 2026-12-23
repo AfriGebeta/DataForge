@@ -15,7 +15,7 @@ import { fetchCurrentAdmin } from "@/features/verification/verification-queue/ap
 import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
 import { formatMapParam } from "../lib/location";
 import {
-  assignRoads, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads,
+  assignRoads, correctMany, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads,
   type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
 } from "./api";
 
@@ -83,7 +83,14 @@ export default function RoadWidthsPage() {
   const [qDebounced, setQDebounced] = useState("");
   const [view, setView] = useState<{ bbox: [number, number, number, number]; zoom: number } | null>(null);
   const [fitToken, setFitToken] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Click picks one road; Shift-click adds or removes roads from a group so they can be edited together.
+  const [picked, setPicked] = useState<string[]>([]);
+  const selectedId = picked.length === 1 ? picked[0] : null;
+  const setSelectedId = (id: string | null) => setPicked(id ? [id] : []);
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  function onPick(id: string, additive: boolean) {
+    setPicked((cur) => (additive ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
+  }
   const [basemap, setBasemap] = useState("osm");
   useEffect(() => {
     const saved = window.localStorage.getItem(BASEMAP_KEY);
@@ -233,7 +240,7 @@ export default function RoadWidthsPage() {
   return (
     <div className="flex h-[calc(100vh-4rem)] min-h-[520px] w-full overflow-hidden">
       <div className="relative min-w-0 flex-1">
-        <RoadWidthsMap roads={roads} selectedId={selectedId} onSelect={setSelectedId} onView={onView} fitToken={fitToken} basemap={basemap} />
+        <RoadWidthsMap roads={roads} selectedIds={pickedSet} onSelect={onPick} onView={onView} fitToken={fitToken} basemap={basemap} />
         <select
           aria-label="Map background"
           className={input + " absolute right-3 top-3 z-[1000] !w-auto shadow"}
@@ -367,10 +374,23 @@ export default function RoadWidthsPage() {
           </details>
         ) : null}
 
-        {selected ? (
+        {picked.length > 1 ? (
+          <MultiEditor
+            key={picked.join(",")}
+            pieces={roads.filter((r) => pickedSet.has(r.id))}
+            onApplied={(ids, v) => {
+              const set = new Set(ids);
+              setRoads((rs) => rs.map((r) => (set.has(r.id) ? { ...r, widthM: v.widthM ?? r.widthM, lanes: v.lanes ?? r.lanes, status: "corrected", note: v.note.trim() || r.note } : r)));
+              refreshSummary();
+              setPicked([]);
+            }}
+            onError={setError}
+            onClear={() => setPicked([])}
+          />
+        ) : selected ? (
           <Editor key={selected.id} piece={selected} onSaved={(p, whole) => { patchLocal(p, whole); refreshSummary(); }} onError={setError} onClose={() => setSelectedId(null)} />
         ) : (
-          <div className="rounded-lg border border-dashed border-[color:var(--border)] p-4 text-center text-[12px] text-[color:var(--text-muted)]">Click a road piece on the map to see and correct its width.</div>
+          <div className="rounded-lg border border-dashed border-[color:var(--border)] p-4 text-center text-[12px] text-[color:var(--text-muted)]">Click a road piece on the map to see and correct its width. Hold Shift and click more roads to set a width and lanes for all of them at once.</div>
         )}
 
         <section className="mt-auto flex flex-col gap-2 border-t border-[color:var(--border)] pt-3">
@@ -381,6 +401,66 @@ export default function RoadWidthsPage() {
         </section>
       </aside>
     </div>
+  );
+}
+
+function MultiEditor({ pieces, onApplied, onError, onClear }: {
+  pieces: RoadPiece[];
+  onApplied: (ids: string[], v: { widthM: number | null; lanes: number | null; note: string }) => void;
+  onError: (m: string | null) => void;
+  onClear: () => void;
+}) {
+  const [width, setWidth] = useState("");
+  const [lanes, setLanes] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const w = width.trim() === "" ? null : Number(width);
+  const l = lanes.trim() === "" ? null : Number(lanes);
+  const invalid = (w !== null && !(w >= 1 && w <= 80)) || (l !== null && !(Number.isInteger(l) && l >= 0 && l <= 16));
+  const empty = w === null && l === null;
+  const names = Array.from(new Set(pieces.map((p) => p.name || p.highway))).slice(0, 4);
+
+  async function apply() {
+    setBusy(true);
+    onError(null);
+    try {
+      const ids = pieces.map((p) => p.id);
+      await correctMany(ids, { widthM: w, lanes: l, note });
+      onApplied(ids, { widthM: w, lanes: l, note });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border border-[color:var(--border)] bg-[color:var(--surface-2)] p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-[13px] font-semibold text-[color:var(--text-primary)]">{pieces.length} roads selected</div>
+          <div className="text-[11px] text-[color:var(--text-muted)]">{names.join(", ")}{pieces.length > 1 && new Set(pieces.map((p) => p.name || p.highway)).size > 4 ? ", …" : ""}</div>
+        </div>
+        <button className="text-[12px] text-[color:var(--text-muted)]" onClick={onClear}>✕</button>
+      </div>
+      <div className="text-[11px] text-[color:var(--text-muted)]">Shift-click a road to add or remove it. Leave a box empty to keep each road&apos;s own value.</div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[11px] text-[color:var(--text-muted)]">Width (m)
+          <input className={input} inputMode="decimal" value={width} onChange={(e) => setWidth(e.target.value)} placeholder="e.g. 9.5" />
+        </label>
+        <label className="text-[11px] text-[color:var(--text-muted)]">Lanes (total)
+          <input className={input} inputMode="numeric" value={lanes} onChange={(e) => setLanes(e.target.value)} placeholder="e.g. 2" />
+        </label>
+      </div>
+      <label className="text-[11px] text-[color:var(--text-muted)]">Note
+        <input className={input} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="optional" />
+      </label>
+      {invalid && <div className="text-[11px] text-red-400">Width must be 1–80 m and lanes a whole number 0–16.</div>}
+      <div className="flex flex-wrap gap-2">
+        <button className={primary} disabled={busy || invalid || empty} onClick={apply}>Apply to {pieces.length} roads</button>
+        <button className={btn} disabled={busy} onClick={onClear}>Clear selection</button>
+      </div>
+    </section>
   );
 }
 
