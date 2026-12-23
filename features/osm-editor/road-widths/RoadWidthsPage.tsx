@@ -88,7 +88,27 @@ export default function RoadWidthsPage() {
   const selectedId = picked.length === 1 ? picked[0] : null;
   const setSelectedId = (id: string | null) => setPicked(id ? [id] : []);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
+  // The pieces in the group, kept here so a group can include roads that have since left the screen.
+  const [pool, setPool] = useState<Record<string, RoadPiece>>({});
+  async function selectStreet(name: string, onlyTodo: boolean) {
+    setError(null);
+    try {
+      const r = await listRoads({ q: name, assigned, limit: MAX_LOADED });
+      const hit = (r.data ?? []).filter((p) => p.name === name && (!onlyTodo || p.status !== "corrected"));
+      if (hit.length === 0) {
+        setError(onlyTodo ? `No roads named “${name}” are left to correct.` : `No roads named “${name}” found.`);
+        return;
+      }
+      setPool((cur) => ({ ...cur, ...Object.fromEntries(hit.map((p) => [p.id, p])) }));
+      setQ(name); // show the whole street on the map
+      setPicked(hit.map((p) => p.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load that street");
+    }
+  }
   function onPick(id: string, additive: boolean) {
+    const piece = roads.find((r) => r.id === id);
+    if (piece) setPool((cur) => ({ ...cur, [id]: piece }));
     setPicked((cur) => (additive ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
   }
   const [basemap, setBasemap] = useState("osm");
@@ -376,8 +396,9 @@ export default function RoadWidthsPage() {
 
         {picked.length > 1 ? (
           <MultiEditor
-            key={picked.join(",")}
-            pieces={roads.filter((r) => pickedSet.has(r.id))}
+            key="multi"
+            pieces={picked.map((id) => pool[id]).filter((p): p is RoadPiece => !!p)}
+            onSelectStreet={selectStreet}
             onApplied={(ids, v) => {
               const set = new Set(ids);
               setRoads((rs) => rs.map((r) => (set.has(r.id) ? { ...r, widthM: v.widthM ?? r.widthM, lanes: v.lanes ?? r.lanes, status: "corrected", note: v.note.trim() || r.note } : r)));
@@ -388,7 +409,7 @@ export default function RoadWidthsPage() {
             onClear={() => setPicked([])}
           />
         ) : selected ? (
-          <Editor key={selected.id} piece={selected} onSaved={(p, whole) => { patchLocal(p, whole); refreshSummary(); }} onError={setError} onClose={() => setSelectedId(null)} />
+          <Editor key={selected.id} piece={selected} onSelectStreet={selectStreet} onSaved={(p, whole) => { patchLocal(p, whole); refreshSummary(); }} onError={setError} onClose={() => setSelectedId(null)} />
         ) : (
           <div className="rounded-lg border border-dashed border-[color:var(--border)] p-4 text-center text-[12px] text-[color:var(--text-muted)]">Click a road piece on the map to see and correct its width. Hold Shift and click more roads to set a width and lanes for all of them at once.</div>
         )}
@@ -404,8 +425,26 @@ export default function RoadWidthsPage() {
   );
 }
 
-function MultiEditor({ pieces, onApplied, onError, onClear }: {
+function StreetSelect({ names, onSelect }: { names: string[]; onSelect: (name: string, onlyTodo: boolean) => void | Promise<void> }) {
+  const [onlyTodo, setOnlyTodo] = useState(true);
+  const list = names.filter(Boolean).slice(0, 3);
+  if (list.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5 rounded-md bg-[color:var(--surface-1)] px-2.5 py-2">
+      {list.map((n) => (
+        <button key={n} className={btn + " truncate text-left"} onClick={() => void onSelect(n, onlyTodo)}>Select all roads named “{n}”</button>
+      ))}
+      <label className="flex items-center gap-2 text-[11px] text-[color:var(--text-secondary)]">
+        <input type="checkbox" checked={onlyTodo} onChange={(e) => setOnlyTodo(e.target.checked)} />
+        Only ones not corrected yet
+      </label>
+    </div>
+  );
+}
+
+function MultiEditor({ pieces, onSelectStreet, onApplied, onError, onClear }: {
   pieces: RoadPiece[];
+  onSelectStreet: (name: string, onlyTodo: boolean) => void | Promise<void>;
   onApplied: (ids: string[], v: { widthM: number | null; lanes: number | null; note: string }) => void;
   onError: (m: string | null) => void;
   onClear: () => void;
@@ -444,6 +483,7 @@ function MultiEditor({ pieces, onApplied, onError, onClear }: {
         <button className="text-[12px] text-[color:var(--text-muted)]" onClick={onClear}>✕</button>
       </div>
       <div className="text-[11px] text-[color:var(--text-muted)]">Shift-click a road to add or remove it. Leave a box empty to keep each road&apos;s own value.</div>
+      <StreetSelect names={names} onSelect={onSelectStreet} />
       <div className="grid grid-cols-2 gap-2">
         <label className="text-[11px] text-[color:var(--text-muted)]">Width (m)
           <input className={input} inputMode="decimal" value={width} onChange={(e) => setWidth(e.target.value)} placeholder="e.g. 9.5" />
@@ -464,7 +504,7 @@ function MultiEditor({ pieces, onApplied, onError, onClear }: {
   );
 }
 
-function Editor({ piece, onSaved, onError, onClose }: { piece: RoadPiece; onSaved: (p: RoadPiece, whole: number) => void; onError: (m: string | null) => void; onClose: () => void }) {
+function Editor({ piece, onSelectStreet, onSaved, onError, onClose }: { piece: RoadPiece; onSelectStreet: (name: string, onlyTodo: boolean) => void | Promise<void>; onSaved: (p: RoadPiece, whole: number) => void; onError: (m: string | null) => void; onClose: () => void }) {
   const [width, setWidth] = useState(piece.widthM?.toString() ?? "");
   const [lanes, setLanes] = useState(piece.lanes?.toString() ?? "");
   const [note, setNote] = useState(piece.note);
@@ -527,6 +567,7 @@ function Editor({ piece, onSaved, onError, onClose }: { piece: RoadPiece; onSave
           Apply to every piece of this OSM way
         </label>
       )}
+      {piece.name ? <StreetSelect names={[piece.name]} onSelect={onSelectStreet} /> : null}
       {invalid && <div className="text-[11px] text-red-400">Width must be 1–80 m and lanes a whole number 0–16.</div>}
       <div className="flex flex-wrap gap-2">
         <button className={primary} disabled={busy || invalid} onClick={() => run(() => saveRoad(piece.id, body("corrected")), whole)}>Save correction</button>
