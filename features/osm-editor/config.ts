@@ -49,3 +49,13 @@ export const roadWidthsPageConfig = {
   path: "/osm-editor/road-widths",
   apiEndpoint: "/api/v1/road-widths",
 } satisfies PageConfig;
+
+export const models3dPageConfig = {
+  id: "3d-models",
+  label: "3D Models",
+  title: "3D Models",
+  icon: "ti-building-skyscraper",
+  slug: "osm-editor/3d-models",
+  path: "/osm-editor/3d-models",
+  apiEndpoint: "/api/v1/3d-models",
+} satisfies PageConfig;
