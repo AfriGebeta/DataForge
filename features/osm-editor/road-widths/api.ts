@@ -81,8 +81,16 @@ export async function listRoads(f: RoadFilter, signal?: AbortSignal) {
   return json<{ data: RoadPiece[]; total: number }>(await apiFetch(`${ENDPOINT}?${q}`, { signal }));
 }
 
+/** Over all pieces: how many are on a road that has a width on the Forge map, and how many are not. */
+export interface MappedCounts {
+  yesPieces: number;
+  yesRoads: number;
+  noPieces: number;
+  noRoads: number;
+}
+
 export async function fetchSummary() {
-  return json<{ counts: SummaryCount[]; highways: string[]; work: WorkRow[] }>(await apiFetch(`${ENDPOINT}/summary`));
+  return json<{ counts: SummaryCount[]; highways: string[]; work: WorkRow[]; mapped?: MappedCounts }>(await apiFetch(`${ENDPOINT}/summary`));
 }
 
 export interface SaveBody {
