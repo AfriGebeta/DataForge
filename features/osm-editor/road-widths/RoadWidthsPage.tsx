@@ -16,7 +16,7 @@ import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
 import { formatMapParam } from "../lib/location";
 import {
   assignRoads, correctMany, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads,
-  type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
+  type Mapped, type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
 } from "./api";
 
 const RoadWidthsMap = dynamic(() => import("./RoadWidthsMap"), {
@@ -45,6 +45,11 @@ const STATUSES = [
   { id: "corrected", label: "Corrected", color: "#a855f7" },
 ];
 
+const MAPPED: { id: Mapped; label: string; color: string; title: string }[] = [
+  { id: "yes", label: "Mapped to Forge", color: "#14b8a6", title: "The road on the Forge map already has a width" },
+  { id: "no", label: "Not mapped", color: "#ef4444", title: "The road on the Forge map has no width, or the road is gone" },
+];
+
 const nameOf = (u: AdminUser) => u.fullName || u.email;
 
 /** Link that opens the map editor on a spot and loads the roads there. */
@@ -69,6 +74,7 @@ export default function RoadWidthsPage() {
   const [sources, setSources] = useState<string[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [highways, setHighways] = useState<string[]>([]);
+  const [mapped, setMapped] = useState<Mapped>("");
   const [me, setMe] = useState<{ id?: string; admin: boolean } | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [work, setWork] = useState<WorkRow[]>([]);
@@ -172,7 +178,7 @@ export default function RoadWidthsPage() {
     const ac = new AbortController();
     abort.current = ac;
     setLoading(true);
-    listRoads({ bbox: searching ? undefined : view?.bbox, sources, statuses, highways, q: qDebounced, assigned, limit: MAX_LOADED }, ac.signal)
+    listRoads({ bbox: searching ? undefined : view?.bbox, sources, statuses, highways, mapped, q: qDebounced, assigned, limit: MAX_LOADED }, ac.signal)
       .then((r) => {
         if (ac.signal.aborted) return;
         setRoads(r.data ?? []);
@@ -186,7 +192,7 @@ export default function RoadWidthsPage() {
       .finally(() => setLoading(false));
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewKey, searching, sources, statuses, highways, qDebounced, assigned, me, reload]);
+  }, [viewKey, searching, sources, statuses, highways, mapped, qDebounced, assigned, me, reload]);
 
   function patchLocal(p: RoadPiece, whole: number) {
     setRoads((rs) => rs.map((r) => (r.id === p.id ? p : whole && p.osmWayId && r.osmWayId === p.osmWayId ? { ...r, widthM: p.widthM, lanes: p.lanes, status: p.status, note: p.note } : r)));
@@ -204,10 +210,10 @@ export default function RoadWidthsPage() {
 
   // What "hand out" would cover: the filters on the left, optionally only the part of the map on screen.
   const selection = useMemo<Selection>(
-    () => ({ source: sources, status: statuses, highway: highways, q: qDebounced || undefined, bbox: onlyOnScreen ? view?.bbox : undefined }),
-    [sources, statuses, highways, qDebounced, onlyOnScreen, view],
+    () => ({ source: sources, status: statuses, highway: highways, mapped, q: qDebounced || undefined, bbox: onlyOnScreen ? view?.bbox : undefined }),
+    [sources, statuses, highways, mapped, qDebounced, onlyOnScreen, view],
   );
-  const hasScope = sources.length + statuses.length + highways.length > 0 || !!qDebounced || (onlyOnScreen && !!view);
+  const hasScope = sources.length + statuses.length + highways.length > 0 || !!mapped || !!qDebounced || (onlyOnScreen && !!view);
   useEffect(() => {
     if (!me?.admin || !hasScope) {
       setPoolSize(null);
@@ -215,7 +221,7 @@ export default function RoadWidthsPage() {
     }
     const ac = new AbortController();
     const t = setTimeout(() => {
-      listRoads({ bbox: selection.bbox, sources, statuses, highways, q: qDebounced, assigned: onlyUnassigned ? "unassigned" : "", limit: 1 }, ac.signal)
+      listRoads({ bbox: selection.bbox, sources, statuses, highways, mapped, q: qDebounced, assigned: onlyUnassigned ? "unassigned" : "", limit: 1 }, ac.signal)
         .then((r) => setPoolSize(r.total ?? 0))
         .catch(() => {});
     }, 300);
@@ -223,7 +229,7 @@ export default function RoadWidthsPage() {
       clearTimeout(t);
       ac.abort();
     };
-  }, [me?.admin, hasScope, selection, sources, statuses, highways, qDebounced, onlyUnassigned]);
+  }, [me?.admin, hasScope, selection, sources, statuses, highways, mapped, qDebounced, onlyUnassigned]);
 
   async function handOut() {
     setBusy(true);
@@ -305,6 +311,14 @@ export default function RoadWidthsPage() {
               <button key={s.id} onClick={() => setStatuses(toggle(statuses, s.id))} className={`${btn} !px-2 !py-1 ${statuses.includes(s.id) ? "!border-[color:var(--orange-400)]/60" : "opacity-70"}`}>
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
                 {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {MAPPED.map((m) => (
+              <button key={m.id} title={m.title} aria-pressed={mapped === m.id} onClick={() => setMapped(mapped === m.id ? "" : m.id)} className={`${btn} !px-2 !py-1 ${mapped === m.id ? "!border-[color:var(--orange-400)]/60" : "opacity-70"}`}>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
+                {m.label}
               </button>
             ))}
           </div>
@@ -548,6 +562,9 @@ function Editor({ piece, onSelectStreet, onSaved, onError, onClose }: { piece: R
         Run result: <b>{piece.origWidthM != null ? `${piece.origWidthM} m` : "no width"}</b>, <b>{piece.origLanes != null ? `${piece.origLanes} lanes` : "no lanes"}</b> ({piece.source}
         {piece.source === "measured" ? `, ${piece.imagesUsed}/${piece.imagesTried} photos, ${piece.confidence} confidence` : ""}).
         {piece.status !== "unreviewed" && <> Now <b>{piece.status}</b>{piece.reviewedBy ? ` by ${piece.reviewedBy}` : ""}.</>}
+        {piece.mapWidth !== undefined && (
+          <div>Forge map: <b>{piece.mapWidth ? `${piece.mapWidth} m` : "no width"}</b>, <b>{piece.mapLanes ? `${piece.mapLanes} lanes` : "no lanes"}</b>.</div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
