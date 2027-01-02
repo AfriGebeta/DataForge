@@ -16,7 +16,7 @@ import { GOOGLE_IMAGERY, IMAGERY } from "../lib/imagery";
 import { formatMapParam } from "../lib/location";
 import {
   assignRoads, correctMany, downloadExport, fetchSummary, listRoads, resetRoad, saveRoad, unassignRoads,
-  type Mapped, type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
+  type Mapped, type MappedCounts, type RoadPiece, type RoadStatus, type Selection, type SummaryCount, type WorkRow,
 } from "./api";
 
 const RoadWidthsMap = dynamic(() => import("./RoadWidthsMap"), {
@@ -75,6 +75,7 @@ export default function RoadWidthsPage() {
   const [statuses, setStatuses] = useState<string[]>([]);
   const [highways, setHighways] = useState<string[]>([]);
   const [mapped, setMapped] = useState<Mapped>("");
+  const [mappedCounts, setMappedCounts] = useState<MappedCounts | null>(null);
   const [me, setMe] = useState<{ id?: string; admin: boolean } | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [work, setWork] = useState<WorkRow[]>([]);
@@ -135,6 +136,7 @@ export default function RoadWidthsPage() {
         setCounts(s.counts ?? []);
         setHighwayOptions(s.highways ?? []);
         setWork(s.work ?? []);
+        setMappedCounts(s.mapped ?? null);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load summary"));
   }, []);
@@ -319,9 +321,15 @@ export default function RoadWidthsPage() {
               <button key={m.id} title={m.title} aria-pressed={mapped === m.id} onClick={() => setMapped(mapped === m.id ? "" : m.id)} className={`${btn} !px-2 !py-1 ${mapped === m.id ? "!border-[color:var(--orange-400)]/60" : "opacity-70"}`}>
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} />
                 {m.label}
+                {mappedCounts && <b>{(m.id === "yes" ? mappedCounts.yesPieces : mappedCounts.noPieces).toLocaleString()}</b>}
               </button>
             ))}
           </div>
+          {mappedCounts && (
+            <p className="text-[11px] text-[color:var(--text-muted)]">
+              All areas: {mappedCounts.yesRoads.toLocaleString()} roads mapped, <b>{mappedCounts.noRoads.toLocaleString()} roads remaining</b> ({mappedCounts.noPieces.toLocaleString()} pieces).
+            </p>
+          )}
           <select className={input} value="" onChange={(e) => e.target.value && setHighways(toggle(highways, e.target.value))}>
             <option value="">Road type{highways.length ? ` (${highways.length} chosen)` : " (all)"}</option>
             {highwayOptions.map((h) => (
