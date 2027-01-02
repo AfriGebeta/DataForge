@@ -28,13 +28,20 @@ export interface RoadPiece {
   reviewedAt: string | null;
   assignedToId: string | null;
   assignedToName: string | null;
+  /** Width and lanes written on the road itself in the map editor; null = not there. */
+  mapWidth?: string | null;
+  mapLanes?: string | null;
 }
+
+/** "yes" = the road on the Forge map already has a width, "no" = it does not, "" = both. */
+export type Mapped = "" | "yes" | "no";
 
 export interface RoadFilter {
   bbox?: [number, number, number, number]; // minLon,minLat,maxLon,maxLat
   sources?: string[];
   statuses?: string[];
   highways?: string[];
+  mapped?: Mapped;
   q?: string;
   /** "" = anyone, "me", "unassigned", or an admin user id. */
   assigned?: string;
@@ -68,6 +75,7 @@ export async function listRoads(f: RoadFilter, signal?: AbortSignal) {
   if (f.sources?.length) q.set("source", f.sources.join(","));
   if (f.statuses?.length) q.set("status", f.statuses.join(","));
   if (f.highways?.length) q.set("highway", f.highways.join(","));
+  if (f.mapped) q.set("mapped", f.mapped);
   if (f.q) q.set("q", f.q);
   if (f.assigned) q.set("assigned", f.assigned);
   return json<{ data: RoadPiece[]; total: number }>(await apiFetch(`${ENDPOINT}?${q}`, { signal }));
@@ -129,6 +137,7 @@ export interface Selection {
   source?: string[];
   status?: string[];
   highway?: string[];
+  mapped?: Mapped;
   bbox?: [number, number, number, number];
   q?: string;
 }
